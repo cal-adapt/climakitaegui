@@ -1,10 +1,93 @@
 """Tests for ClimateData selector query translation."""
 
-from climakitaegui.core.data_interface import _build_queries
+import geopandas as gpd
+
+from climakitaegui.core.data_interface import ClimateDataSelection, _build_queries
+
+
+class _FakeSelectionSession:
+    """Keep a query and return controlled catalog options."""
+
+    def __init__(self, activity_id):
+        self.activity_id = activity_id
+        self.selection = {}
+
+    def clear_selection(self, field):
+        self.selection.pop(field, None)
+
+    def set_selections(self, changes):
+        self.selection.update(changes)
+
+    def options(self, field):
+        if field == "variable_id":
+            return {"WRF": ["t2"], "LOCA2": ["tas"]}[self.activity_id]
+        if field == "experiment_id":
+            return ["historical", "reanalysis", "ssp245"]
+        if field == "source_id":
+            return {"WRF": ["wrf-model"], "LOCA2": ["loca-model"]}[
+                self.activity_id
+            ]
+        return []
+
+
+class _FakeOptionFactory:
+    """Return controlled boundary and catalog options."""
+
+    def get_catalog_options(self, field, query=None):
+        return []
+
+    def get_boundaries(self, boundary_type=None):
+        if boundary_type is None:
+            return ["none", "lat/lon", "states"]
+        return ["CA"]
+
+
+class _FakeDataCatalog:
+    """Provide empty station data and a boundary accessor placeholder."""
+
+    boundaries = object()
+
+    def __getitem__(self, key):
+        if key == "stations":
+            return gpd.GeoDataFrame(geometry=[], crs="EPSG:4326")
+        raise KeyError(key)
+
+
+def _variable_description(variable_id, downscaling_method):
+    """Create one visible variable metadata record for a test."""
+    return {
+        "variable_id": variable_id,
+        "downscaling_method": downscaling_method,
+        "timescale": "monthly",
+        "unit": "K",
+        "display_name": "Air Temperature at 2m",
+        "extended_description": "Air temperature.",
+        "colormap": "ae_orange",
+        "show": "TRUE",
+    }
 
 
 class TestSelectionTranslation:
     """Test translation from GUI selections to per-activity queries."""
+
+    def test_selector_owns_activity_query_without_legacy_base(self):
+        """Create a GUI selection with persistent public ClimateData state."""
+        sessions = {}
+
+        selection = ClimateDataSelection(
+            session_factory=lambda activity: sessions.setdefault(
+                activity, _FakeSelectionSession(activity)
+            ),
+            option_factory=_FakeOptionFactory(),
+            data_catalog=_FakeDataCatalog(),
+            variable_descriptions=[
+                _variable_description("t2", "Dynamical"),
+            ],
+        )
+
+        assert selection.variable_ids_by_activity == {"WRF": "t2"}
+        assert sessions["WRF"].selection["institution_id"] == "UCLA"
+        assert "data_interface" not in sessions["WRF"].selection
 
     def test_build_queries_keeps_mixed_activities_and_user_processors_separate(self):
         """Build one query for each activity and preserve selection transforms."""
