@@ -276,9 +276,7 @@ class ClimateDataSession(param.Parameterized):
             if revision != self.selection_revision:
                 self.status = "idle"
                 self.message = "Discarded a result for an earlier selection."
-                raise RuntimeError(
-                    "The selection changed before retrieval completed."
-                )
+                raise RuntimeError("The selection changed before retrieval completed.")
             self.result = result
             self.result_revision = revision
             self.result_is_stale = False

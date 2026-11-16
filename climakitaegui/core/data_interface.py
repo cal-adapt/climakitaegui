@@ -1,14 +1,21 @@
+import csv
+from importlib.resources import files
+from typing import Any, Callable, Mapping
+
 import panel as pn
 import param
+import geopandas as gpd
 from geopandas import GeoDataFrame
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 import matplotlib.ticker as ticker
 import cartopy.feature as cfeature
 from shapely.geometry import box, Polygon
+from shapely.ops import unary_union
 import cartopy.crs as ccrs
-from climakitae.core.data_interface import _get_subarea, DataParameters
 
+from climakitae.core.constants import WARMING_LEVELS
+from climakitaegui.core.climate_data import ClimateDataSession
 
 _ACTIVITIES_BY_METHOD = {
     "Dynamical": ("WRF",),
@@ -30,6 +37,7 @@ def _build_queries(
     selections: dict,
     *,
     variable_ids: dict[str, str],
+    source_options: dict[str, list[str]] | None = None,
 ) -> dict[str, dict]:
     """Translate GUI selections into one ClimateData query per activity.
 
@@ -39,6 +47,8 @@ def _build_queries(
         User-facing selector values.
     variable_ids : dict[str, str]
         Backend variable identifier for each selected activity.
+    source_options : dict[str, list[str]], optional
+        Valid model identifiers for each activity.
 
     Returns
     -------
@@ -79,9 +89,35 @@ def _build_queries(
         if resolution is not None:
             query["grid_label"] = _GRID_LABELS_BY_RESOLUTION[resolution]
 
-        simulations = selections.get("simulation")
-        if simulations:
-            query["source_id"] = list(simulations)
+        simulations = selections.get("simulation", [])
+        if isinstance(simulations, Mapping):
+            selected_sources = list(simulations.get(activity_id, []))
+            valid_sources = (source_options or {}).get(activity_id)
+            if valid_sources is not None:
+                invalid_sources = set(selected_sources) - set(valid_sources)
+                if invalid_sources:
+                    raise ValueError(
+                        f"Unsupported {activity_id} simulations: "
+                        f"{sorted(invalid_sources)}"
+                    )
+        else:
+            selected_sources = list(simulations)
+            if source_options is not None:
+                available_sources = set().union(
+                    *(set(values) for values in source_options.values())
+                )
+                invalid_sources = set(selected_sources) - available_sources
+                if invalid_sources:
+                    raise ValueError(
+                        f"Unsupported simulations: {sorted(invalid_sources)}"
+                    )
+                selected_sources = [
+                    source
+                    for source in selected_sources
+                    if source in source_options.get(activity_id, [])
+                ]
+        if selected_sources:
+            query["source_id"] = selected_sources
 
         processes = {}
         if selections.get("approach") == "Warming Level":
@@ -92,17 +128,28 @@ def _build_queries(
                 "warming_levels": list(warming_levels),
                 "warming_level_window": selections["warming_level_window"],
             }
-        elif selections.get("approach") == "Time":
-            experiment_ids = [
-                _EXPERIMENT_IDS_BY_SCENARIO[scenario]
-                for scenario in (
-                    selections.get("scenario_historical", [])
-                    + selections.get("scenario_ssp", [])
+            warming_level_months = selections.get("warming_level_months", [])
+            if warming_level_months and len(warming_level_months) != 12:
+                processes["warming_level"]["warming_level_months"] = list(
+                    warming_level_months
                 )
-                if scenario in _EXPERIMENT_IDS_BY_SCENARIO
+        elif selections.get("approach") == "Time":
+            selected_scenarios = selections.get(
+                "scenario_historical", []
+            ) + selections.get("scenario_ssp", [])
+            invalid_scenarios = set(selected_scenarios) - set(
+                _EXPERIMENT_IDS_BY_SCENARIO
+            )
+            if invalid_scenarios:
+                raise ValueError(
+                    f"Unsupported scenario selections: {sorted(invalid_scenarios)}"
+                )
+            experiment_ids = [
+                _EXPERIMENT_IDS_BY_SCENARIO[scenario] for scenario in selected_scenarios
             ]
-            if experiment_ids:
-                query["experiment_id"] = experiment_ids
+            if not experiment_ids:
+                raise ValueError("Select at least one historical or SSP scenario.")
+            query["experiment_id"] = experiment_ids
             time_slice = selections.get("time_slice")
             if time_slice is not None:
                 processes["time_slice"] = tuple(time_slice)
@@ -126,12 +173,18 @@ def _build_queries(
             processes["convert_units"] = units
 
         if selections.get("data_type") == "Stations":
+            if activity_id != "WRF":
+                raise ValueError("Station correction is available for WRF only.")
+            if selections.get("approach") != "Time":
+                raise ValueError("Station correction does not support warming levels.")
+            if variable_id != "t2" or query.get("table_id") != "1hr":
+                raise ValueError(
+                    "Station correction requires hourly WRF air temperature."
+                )
             stations = selections.get("stations", [])
             if not stations:
                 raise ValueError("Select at least one weather station.")
-            processes["bias_adjust_model_to_station"] = {
-                "stations": list(stations)
-            }
+            processes["bias_adjust_model_to_station"] = {"stations": list(stations)}
 
         if processes:
             query["processes"] = processes
@@ -181,16 +234,81 @@ def _add_res_to_ax(
     )
 
 
-def _map_view(selections: DataParameters, stations_gdf: GeoDataFrame) -> pn.pane:
+_BOUNDARY_ACCESSORS = {
+    "states": "get_states",
+    "CA counties": "get_counties",
+    "CA watersheds": "get_watersheds",
+    "CA Electric Load Serving Entities (IOU & POU)": "get_utilities",
+    "CA Electricity Demand Forecast Zones": "get_forecast_zones",
+    "CA Electric Balancing Authority Areas": "get_electric_balancing_areas",
+}
+
+
+def _get_subarea_geometry(
+    area_subset: str,
+    cached_area: list[str],
+    latitude: tuple[float, float],
+    longitude: tuple[float, float],
+    boundaries: Any,
+) -> GeoDataFrame:
+    """Return selected geometry through the public boundary accessors."""
+    if area_subset == "lat/lon":
+        geometry = box(longitude[0], latitude[0], longitude[1], latitude[1])
+    elif area_subset == "none":
+        geometry = box(-150, -88, 8, 66)
+    elif not cached_area:
+        return gpd.GeoDataFrame(geometry=[], crs="EPSG:4326")
+    else:
+        try:
+            accessor = getattr(boundaries, _BOUNDARY_ACCESSORS[area_subset])
+        except KeyError as exc:
+            raise ValueError(f"Unsupported boundary category: {area_subset!r}") from exc
+        geometries = []
+        for area in cached_area:
+            selected = accessor(area).to_crs("EPSG:4326")
+            geometries.extend(selected.geometry.tolist())
+        geometry = unary_union(geometries)
+
+    return gpd.GeoDataFrame({"geometry": [geometry]}, crs="EPSG:4326")
+
+
+def _create_dataset_factory() -> Any:
+    """Create the public factory used for option lookup."""
+    from climakitae.new_core.dataset_factory import DatasetFactory
+
+    return DatasetFactory()
+
+
+def _create_data_catalog() -> Any:
+    """Create the public catalog used for boundary and station geometry."""
+    from climakitae.new_core.data_access.data_access import DataCatalog
+
+    return DataCatalog()
+
+
+def _load_variable_descriptions() -> list[dict[str, str]]:
+    """Load variable labels and metadata from the installed backend package."""
+    resource = files("climakitae").joinpath("data", "variable_descriptions.csv")
+    with resource.open("r", encoding="utf-8", newline="") as source:
+        return list(csv.DictReader(source))
+
+
+def _map_view(
+    selections: Any,
+    stations_gdf: GeoDataFrame,
+    boundaries: Any,
+) -> pn.pane:
     """View the current location selections on a map
     Updates dynamically
 
     Parameters
     ----------
-    selections : DataParameters
+    selections : ClimateDataSelection
         User data selections
     stations_gdf : GeoDataFrame
         GeoDataFrame with station coordinates
+    boundaries : object
+        Public boundary accessors from the backend catalog.
 
     Returns
     -------
@@ -233,13 +351,12 @@ def _map_view(selections: DataParameters, stations_gdf: GeoDataFrame) -> pn.pane
     mpl_pane = pn.pane.Matplotlib(fig0, dpi=120)
 
     # Get geometry of selected location
-    subarea_gpd = _get_subarea(
+    subarea_gpd = _get_subarea_geometry(
         selections.area_subset,
         selections.cached_area,
         selections.latitude,
         selections.longitude,
-        selections._geographies,
-        selections._geography_choose,
+        boundaries,
     )
     # Set plot extent
     ca_extent = [-125, -114, 31, 43]  # Zoom in on CA
@@ -264,7 +381,7 @@ def _map_view(selections: DataParameters, stations_gdf: GeoDataFrame) -> pn.pane
                 # Such that the lat/lon selection is contained within the map's boundaries
                 extent = extent_i
                 break
-    elif (selections.resolution == "3 km") or ("CA" in selections.area_subset):
+    elif (selections.resolution == "3 km") or selections.area_subset.startswith("CA "):
         extent = ca_extent
     elif (selections.resolution == "9 km") or (selections.area_subset == "states"):
         extent = us_extent
@@ -330,11 +447,11 @@ def _map_view(selections: DataParameters, stations_gdf: GeoDataFrame) -> pn.pane
             mpl_pane.param.trigger("object")
 
     # Overlay the weather stations as points on the map
-    if selections.data_type == "Station":
+    if selections.data_type == "Stations" and selections.stations:
         # Subset the stations gpd to get just the user's selected stations
         # We need the stations gpd because it has the coordinates, which will be used to make the plot
         stations_selection_gdf = stations_gdf.loc[
-            stations_gdf["station"].isin(selections.station)
+            stations_gdf["station"].isin(selections.stations)
         ]
         stations_selection_gdf = stations_selection_gdf.to_crs(
             crs_proj4
@@ -355,12 +472,616 @@ def _map_view(selections: DataParameters, stations_gdf: GeoDataFrame) -> pn.pane
     return mpl_pane
 
 
-class DataParametersWithPanes(DataParameters):
-    """Extends DataParameters class to include panel widgets that display the time scale and a map overview"""
+class ClimateDataSelection(param.Parameterized):
+    """Store GUI selections and persistent ClimateData queries."""
 
-    def __init__(self, **params):
-        # Set default values
+    area_subset = param.Selector(
+        default="none",
+        objects=[
+            "none",
+            "lat/lon",
+            "states",
+            "CA counties",
+            "CA watersheds",
+            "CA Electric Load Serving Entities (IOU & POU)",
+            "CA Electricity Demand Forecast Zones",
+            "CA Electric Balancing Authority Areas",
+        ],
+    )
+    cached_area = param.ListSelector(default=[], objects=[])
+    latitude = param.Range(default=(32.5, 42), bounds=(10, 67))
+    longitude = param.Range(default=(-125.5, -114), bounds=(-156.82317, -84.18701))
+    variable_type = param.Selector(
+        default="Variable", objects=["Variable", "Derived Index"]
+    )
+    time_slice = param.Range(default=(1980, 2015), bounds=(1950, 2100))
+    resolution = param.Selector(default="9 km", objects=["3 km", "9 km", "45 km"])
+    timescale = param.Selector(
+        default="monthly", objects=["daily", "monthly", "hourly"]
+    )
+    scenario_historical = param.ListSelector(
+        default=["Historical Climate"],
+        objects=["Historical Climate", "Historical Reconstruction"],
+    )
+    area_average = param.Selector(default="No", objects=["Yes", "No"])
+    downscaling_method = param.Selector(
+        default="Dynamical",
+        objects=["Dynamical", "Statistical", "Dynamical+Statistical"],
+    )
+    data_type = param.Selector(default="Gridded", objects=["Gridded", "Stations"])
+    stations = param.ListSelector(default=[], objects=[])
+    _station_data_info = param.String(default="")
+    enable_hidden_vars = param.Boolean(default=False)
+    approach = param.Selector(default="Time", objects=["Time", "Warming Level"])
+    scenario_ssp = param.ListSelector(default=[], objects=[])
+    simulation = param.ListSelector(default=[], objects=[])
+    variable = param.Selector(default=None, objects=[], allow_None=True)
+    units = param.Selector(default=None, objects=[], allow_None=True)
+    extended_description = param.String(default="")
+    variable_id = param.List(default=[])
+    warming_level = param.ListSelector(default=[1.0], objects=WARMING_LEVELS)
+    warming_level_window = param.Integer(default=15, bounds=(5, 25))
+    warming_level_months = param.List(default=list(range(1, 13)))
+    _data_warning = param.String(default="")
+
+    historical_climate_range_wrf = (1980, 2015)
+    historical_climate_range_loca = (1950, 2015)
+    historical_climate_range_wrf_and_loca = (1981, 2015)
+    historical_reconstruction_range = (1950, 2022)
+    ssp_range = (2015, 2100)
+    _info_about_station_data = (
+        "WRF data bias-corrected to historical HDP station observations."
+    )
+
+    def __init__(
+        self,
+        *,
+        session_factory: Callable[[str], ClimateDataSession] | None = None,
+        option_factory: Any = None,
+        data_catalog: Any = None,
+        variable_descriptions: list[dict[str, str]] | None = None,
+        **params: Any,
+    ) -> None:
+        """Create a selector with public backend options and isolated query state."""
         super().__init__(**params)
+        self._session_factory = session_factory
+        self._option_factory = (
+            option_factory if option_factory is not None else _create_dataset_factory()
+        )
+        self._data_catalog = (
+            data_catalog if data_catalog is not None else _create_data_catalog()
+        )
+        self._geographies = self._data_catalog.boundaries
+        self._stations_gdf = self._data_catalog["stations"]
+        self._variable_descriptions = (
+            variable_descriptions
+            if variable_descriptions is not None
+            else _load_variable_descriptions()
+        )
+        self._activity_sessions: dict[str, ClimateDataSession] = {}
+        self.variable_ids_by_activity: dict[str, str] = {}
+        self._source_options_by_activity: dict[str, list[str]] = {}
+        self._refreshing = False
+        self.param.watch(
+            self._selection_changed,
+            [
+                "area_subset",
+                "cached_area",
+                "latitude",
+                "longitude",
+                "variable_type",
+                "time_slice",
+                "resolution",
+                "timescale",
+                "scenario_historical",
+                "scenario_ssp",
+                "downscaling_method",
+                "data_type",
+                "stations",
+                "enable_hidden_vars",
+                "approach",
+                "simulation",
+                "variable",
+                "units",
+                "warming_level",
+                "warming_level_window",
+                "warming_level_months",
+            ],
+        )
+        self._refresh_options(initial=True)
+
+    def _backend_options(self, field: str, query: Mapping[str, Any]) -> list[str]:
+        """Return catalog options, including registered derived variables."""
+        options = self._option_factory.get_catalog_options(field, query=dict(query))
+        if field == "variable_id":
+            activity_id = query.get("activity_id")
+            table_id = query.get("table_id")
+            timescale = {
+                value: key for key, value in _TABLE_IDS_BY_TIMESCALE.items()
+            }.get(table_id)
+            for row in self._variable_descriptions:
+                if (
+                    row["downscaling_method"]
+                    == ("Dynamical" if activity_id == "WRF" else "Statistical")
+                    and timescale in row["timescale"].split(", ")
+                    and (
+                        "_derived" in row["variable_id"]
+                        or "index" in row["variable_id"]
+                    )
+                ):
+                    options.append(row["variable_id"])
+        return sorted(set(options))
+
+    def _get_activity_session(self, activity_id: str) -> ClimateDataSession:
+        """Return the persistent query session for one selected activity."""
+        if activity_id not in self._activity_sessions:
+            if self._session_factory is None:
+                session = ClimateDataSession(option_provider=self._backend_options)
+            else:
+                session = self._session_factory(activity_id)
+            self._activity_sessions[activity_id] = session
+        return self._activity_sessions[activity_id]
+
+    @staticmethod
+    def _replace_query(session: ClimateDataSession, query: Mapping[str, Any]) -> None:
+        """Replace one activity's complete query through the public adapter."""
+        for field in tuple(session.selection):
+            session.clear_selection(field)
+        if query:
+            session.set_selections(query)
+
+    def _selected_activity_ids(self) -> tuple[str, ...]:
+        """Return the backend activities selected by the downscaling control."""
+        return _ACTIVITIES_BY_METHOD[self.downscaling_method]
+
+    def _selection_changed(self, event: param.parameterized.Event) -> None:
+        """Refresh dependent controls when the user changes a selection."""
+        if self._refreshing:
+            return
+        self._refresh_options()
+
+    def _refresh_options(self, *, initial: bool = False) -> None:
+        """Refresh backend options and synchronize each persistent query."""
+        self._refreshing = True
+        self._option_warning = ""
+        try:
+            self._refresh_data_type_options()
+            activities = self._selected_activity_ids()
+            self._source_options_by_activity = {}
+            metadata_by_activity = {}
+            for activity_id in activities:
+                session = self._get_activity_session(activity_id)
+                query = {
+                    "catalog": "cadcat",
+                    "activity_id": activity_id,
+                    "table_id": _TABLE_IDS_BY_TIMESCALE[self.timescale],
+                    "grid_label": _GRID_LABELS_BY_RESOLUTION[self.resolution],
+                }
+                if activity_id == "WRF":
+                    query["institution_id"] = "UCLA"
+                self._replace_query(session, query)
+                variable_options = set(session.options("variable_id"))
+                metadata_by_activity[activity_id] = [
+                    row
+                    for row in self._variable_descriptions
+                    if row["variable_id"] in variable_options
+                    and row["downscaling_method"]
+                    == ("Dynamical" if activity_id == "WRF" else "Statistical")
+                    and self.timescale in row["timescale"].split(", ")
+                    and (self.enable_hidden_vars or row["show"].lower() == "true")
+                    and (
+                        "index" in row["variable_id"]
+                        if self.variable_type == "Derived Index"
+                        else "index" not in row["variable_id"]
+                    )
+                ]
+
+            display_names = [
+                row["display_name"] for row in metadata_by_activity[activities[0]]
+            ]
+            for activity_id in activities[1:]:
+                available_names = {
+                    row["display_name"] for row in metadata_by_activity[activity_id]
+                }
+                display_names = [
+                    name for name in display_names if name in available_names
+                ]
+            variable_options = list(dict.fromkeys(display_names))
+            previous_variable = self.variable
+            self.param.variable.objects = variable_options
+            if previous_variable in variable_options:
+                selected_variable = previous_variable
+            elif initial and self.default_variable in variable_options:
+                selected_variable = self.default_variable
+            elif initial and variable_options:
+                selected_variable = variable_options[0]
+            else:
+                selected_variable = None
+                if previous_variable is not None:
+                    self._option_warning = (
+                        "The selected variable is not available for these choices."
+                    )
+            self.variable = selected_variable
+
+            selected_rows = {}
+            if selected_variable is not None:
+                for activity_id in activities:
+                    rows = [
+                        row
+                        for row in metadata_by_activity[activity_id]
+                        if row["display_name"] == selected_variable
+                    ]
+                    if not rows:
+                        raise ValueError(
+                            f"No variable metadata is available for {activity_id}."
+                        )
+                    selected_rows[activity_id] = rows[0]
+            self.variable_ids_by_activity = {
+                activity_id: row["variable_id"]
+                for activity_id, row in selected_rows.items()
+            }
+            self.variable_id = list(self.variable_ids_by_activity.values())
+            if selected_rows:
+                first_row = next(iter(selected_rows.values()))
+                native_units = {row["unit"] for row in selected_rows.values()}
+                if len(native_units) != 1:
+                    raise ValueError(
+                        "The selected variable has different native units across activities."
+                    )
+                self.extended_description = first_row["extended_description"]
+                from climakitae.util.unit_conversions import (
+                    get_unit_conversion_options,
+                )
+
+                conversion_options = get_unit_conversion_options()
+                per_activity_units = [
+                    conversion_options.get(row["unit"], [row["unit"]])
+                    for row in selected_rows.values()
+                ]
+                unit_options = [
+                    unit
+                    for unit in per_activity_units[0]
+                    if all(unit in options for options in per_activity_units[1:])
+                ]
+                if not unit_options:
+                    raise ValueError(
+                        "The selected variable has no shared unit across activities."
+                    )
+                self.param.units.objects = unit_options
+                if self.units not in unit_options:
+                    self.units = first_row["unit"]
+                self.colormap = first_row["colormap"]
+
+            self._update_boundary_options()
+            self._update_station_options()
+            self._refresh_scenario_options(initial=initial)
+            for activity_id in activities:
+                session = self._activity_sessions[activity_id]
+                self._source_options_by_activity[activity_id] = session.options(
+                    "source_id"
+                )
+            model_options = sorted(
+                set().union(*map(set, self._source_options_by_activity.values()))
+            )
+            previous_models = list(self.simulation)
+            self.param.simulation.objects = model_options
+            invalid_models = set(previous_models) - set(model_options)
+            self.simulation = [
+                model for model in previous_models if model in model_options
+            ]
+            if invalid_models:
+                self._option_warning = (
+                    "Unavailable model selections were cleared: "
+                    + ", ".join(sorted(invalid_models))
+                    + "."
+                )
+            self._update_data_warning()
+            try:
+                self._sync_session_queries()
+            except ValueError as exc:
+                self._data_warning = str(exc)
+        finally:
+            self._refreshing = False
+
+    @property
+    def default_variable(self) -> str:
+        """Return the initial display variable."""
+        return "Air Temperature at 2m"
+
+    def _refresh_data_type_options(self) -> None:
+        """Limit combinations to workflows supported by the backend."""
+        if (
+            self.downscaling_method != "Dynamical"
+            or self.variable_type == "Derived Index"
+            or self.approach == "Warming Level"
+        ):
+            self.param.data_type.objects = ["Gridded"]
+            self.data_type = "Gridded"
+        else:
+            self.param.data_type.objects = ["Gridded", "Stations"]
+        if self.data_type == "Stations":
+            self.param.downscaling_method.objects = ["Dynamical"]
+            self.downscaling_method = "Dynamical"
+            self.param.approach.objects = ["Time"]
+            self.approach = "Time"
+            self.param.timescale.objects = ["hourly"]
+            self.timescale = "hourly"
+            self.param.resolution.objects = ["3 km", "9 km"]
+            if self.resolution == "45 km":
+                self.resolution = "3 km"
+        else:
+            self.param.downscaling_method.objects = [
+                "Dynamical",
+                "Statistical",
+                "Dynamical+Statistical",
+            ]
+            self.param.approach.objects = ["Time", "Warming Level"]
+            if self.downscaling_method == "Dynamical+Statistical":
+                self.param.timescale.objects = ["daily"]
+                self.param.resolution.objects = ["3 km"]
+                self.timescale = "daily"
+                self.resolution = "3 km"
+            elif self.downscaling_method == "Statistical":
+                self.param.timescale.objects = ["daily", "monthly"]
+                self.param.resolution.objects = ["3 km"]
+                self.timescale = (
+                    "daily" if self.timescale == "hourly" else self.timescale
+                )
+                self.resolution = "3 km"
+            else:
+                self.param.timescale.objects = ["hourly", "daily", "monthly"]
+                self.param.resolution.objects = ["3 km", "9 km", "45 km"]
+        indices_available = (
+            self.downscaling_method == "Dynamical"
+            and self.timescale != "monthly"
+            and self.data_type == "Gridded"
+        )
+        self.param.variable_type.objects = (
+            ["Variable", "Derived Index"] if indices_available else ["Variable"]
+        )
+        if not indices_available:
+            self.variable_type = "Variable"
+
+    def _update_boundary_options(self) -> None:
+        """Refresh the selected boundary category and name options."""
+        previous_areas = list(self.cached_area)
+        categories = self._option_factory.get_boundaries()
+        categories = [
+            category
+            for category in categories
+            if category == "none"
+            or category == "lat/lon"
+            or category in _BOUNDARY_ACCESSORS
+        ]
+        self.param.area_subset.objects = categories
+        if self.area_subset not in categories:
+            self.area_subset = "none"
+        if self.area_subset in ("none", "lat/lon"):
+            self.param.cached_area.objects = []
+            self.cached_area = []
+            return
+        options = self._option_factory.get_boundaries(self.area_subset)
+        self.param.cached_area.objects = options
+        valid = [area for area in previous_areas if area in options]
+        self.cached_area = valid or (options[:1] if options else [])
+
+    def _update_station_options(self) -> None:
+        """Filter station choices to the selected geographic area."""
+        if self.data_type != "Stations":
+            self.param.stations.objects = []
+            self.stations = []
+            return
+        geometry = _get_subarea_geometry(
+            self.area_subset,
+            self.cached_area,
+            self.latitude,
+            self.longitude,
+            self._geographies,
+        ).geometry
+        if len(geometry) == 0:
+            station_options = []
+        else:
+            region = unary_union(geometry.tolist())
+            station_options = sorted(
+                self._stations_gdf.loc[
+                    self._stations_gdf.geometry.intersects(region), "station"
+                ].tolist()
+            )
+        previous_stations = list(self.stations)
+        self.param.stations.objects = station_options
+        valid = [station for station in previous_stations if station in station_options]
+        self.stations = valid or station_options
+
+    def _refresh_scenario_options(self, *, initial: bool) -> None:
+        """Expose only experiments shared by every selected activity."""
+        previous_historical = list(self.scenario_historical)
+        previous_ssp = list(self.scenario_ssp)
+        activities = self._selected_activity_ids()
+        experiment_options = [
+            set(self._activity_sessions[activity].options("experiment_id"))
+            for activity in activities
+        ]
+        shared_options = set.intersection(*experiment_options)
+        historical = [
+            label
+            for label, experiment in _EXPERIMENT_IDS_BY_SCENARIO.items()
+            if experiment in shared_options and "SSP" not in label
+        ]
+        future = [
+            label
+            for label, experiment in _EXPERIMENT_IDS_BY_SCENARIO.items()
+            if experiment in shared_options and "SSP" in label
+        ]
+        self.param.scenario_historical.objects = historical
+        self.param.scenario_ssp.objects = future
+        if self.approach == "Warming Level":
+            self.scenario_historical = []
+            self.scenario_ssp = []
+        else:
+            valid_historical = [
+                value for value in previous_historical if value in historical
+            ]
+            valid_ssp = [value for value in previous_ssp if value in future]
+            if initial:
+                valid_historical = (
+                    ["Historical Climate"]
+                    if "Historical Climate" in historical
+                    else historical[:1]
+                )
+            self.scenario_historical = valid_historical
+            self.scenario_ssp = valid_ssp
+            if len(valid_historical) != len(previous_historical) or len(
+                valid_ssp
+            ) != len(previous_ssp):
+                self._option_warning = "Unavailable scenario selections were cleared."
+
+    def _selection_dict(self) -> dict[str, Any]:
+        """Return display selections for query translation."""
+        return {
+            "downscaling_method": self.downscaling_method,
+            "data_type": self.data_type,
+            "approach": self.approach,
+            "timescale": self.timescale,
+            "resolution": self.resolution,
+            "scenario_historical": list(self.scenario_historical),
+            "scenario_ssp": list(self.scenario_ssp),
+            "time_slice": self.time_slice,
+            "area_subset": self.area_subset,
+            "cached_area": list(self.cached_area),
+            "latitude": self.latitude,
+            "longitude": self.longitude,
+            "units": self.units,
+            "stations": list(self.stations),
+            "simulation": list(self.simulation),
+            "warming_level": list(self.warming_level),
+            "warming_level_window": self.warming_level_window,
+        }
+
+    def _sync_session_queries(self) -> dict[str, dict[str, Any]]:
+        """Translate current selections and replace each persistent query."""
+        if not self.variable_ids_by_activity:
+            return {}
+        if (
+            self.approach == "Time"
+            and "Historical Reconstruction" in self.scenario_historical
+            and self.scenario_ssp
+        ):
+            raise ValueError(
+                "Historical Reconstruction is not available with SSP data."
+            )
+        queries = _build_queries(
+            self._selection_dict(),
+            variable_ids=self.variable_ids_by_activity,
+            source_options=self._source_options_by_activity,
+        )
+        for activity_id, query in queries.items():
+            self._replace_query(self._activity_sessions[activity_id], query)
+        return queries
+
+    def retrieve(self) -> Any:
+        """Retrieve the current selection synchronously for notebook use.
+
+        Returns
+        -------
+        xarray.Dataset or dict[str, xarray.Dataset]
+            Lazy data for one selected activity or a named mapping for multiple
+            activities.
+        """
+        queries = self._sync_session_queries()
+        if not queries:
+            raise ValueError("Select an available variable before retrieval.")
+        results = {
+            activity_id: self._activity_sessions[activity_id].retrieve()
+            for activity_id in queries
+        }
+        if self.area_average == "Yes" and self.data_type == "Gridded":
+            from climakitae.util.utils import area_average
+
+            results = {
+                activity_id: area_average(dataset)
+                for activity_id, dataset in results.items()
+            }
+        if len(results) == 1:
+            return next(iter(results.values()))
+        return results
+
+    def submit(self) -> dict[str, str]:
+        """Submit retrieval jobs without blocking a Panel callback."""
+        queries = self._sync_session_queries()
+        if not queries:
+            raise ValueError("Select an available variable before retrieval.")
+        job_ids = {}
+        try:
+            for activity_id in queries:
+                job_ids[activity_id] = self._activity_sessions[activity_id].submit()
+        except Exception:
+            for activity_id in job_ids:
+                self._activity_sessions[activity_id].cancel()
+            raise
+        return job_ids
+
+    def cancel(self) -> dict[str, bool]:
+        """Request cancellation for every selected activity job."""
+        return {
+            activity_id: self._activity_sessions[activity_id].cancel()
+            for activity_id in self._selected_activity_ids()
+            if activity_id in self._activity_sessions
+        }
+
+    @property
+    def results(self) -> dict[str, Any]:
+        """Return available per-activity results, including stale results."""
+        return {
+            activity_id: self._activity_sessions[activity_id].result
+            for activity_id in self._selected_activity_ids()
+            if activity_id in self._activity_sessions
+            and self._activity_sessions[activity_id].result is not None
+        }
+
+    @property
+    def result_is_stale(self) -> bool:
+        """Return whether any selected activity result is stale."""
+        return any(
+            self._activity_sessions[activity_id].result_is_stale
+            for activity_id in self._selected_activity_ids()
+            if activity_id in self._activity_sessions
+        )
+
+    def _update_data_warning(self) -> None:
+        """Report unsupported time and scenario combinations."""
+        if self.approach == "Warming Level":
+            self._data_warning = self._option_warning
+            return
+        if (
+            "Historical Reconstruction" in self.scenario_historical
+            and self.scenario_ssp
+        ):
+            self._data_warning = (
+                "Historical Reconstruction is not available with SSP data."
+            )
+            return
+        if not self.scenario_historical and not self.scenario_ssp:
+            self._data_warning = "Select at least one historical or SSP scenario."
+            return
+        if self.scenario_ssp:
+            lower = (
+                self.historical_climate_range_wrf[0]
+                if "Historical Climate" in self.scenario_historical
+                else self.ssp_range[0]
+            )
+            upper = self.ssp_range[1]
+        elif "Historical Reconstruction" in self.scenario_historical:
+            lower, upper = self.historical_reconstruction_range
+        else:
+            lower, upper = {
+                "Dynamical": self.historical_climate_range_wrf,
+                "Statistical": self.historical_climate_range_loca,
+                "Dynamical+Statistical": self.historical_climate_range_wrf_and_loca,
+            }[self.downscaling_method]
+        if self.time_slice[0] < lower or self.time_slice[1] > upper:
+            self._data_warning = f"The selected time range is outside the available years {lower}-{upper}."
+            return
+        self._data_warning = self._option_warning
 
     @param.depends(
         "time_slice",
@@ -421,7 +1142,7 @@ class DataParametersWithPanes(DataParameters):
                 self.scenario_historical is not None
             ):
                 for scen in self.scenario_ssp + self.scenario_historical:
-                    if ["SSP" in one for one in self.scenario_ssp]:
+                    if any("SSP" in one for one in self.scenario_ssp):
                         if scen in [
                             "Historical Climate",
                             "Historical Reconstruction",
@@ -511,12 +1232,19 @@ class DataParametersWithPanes(DataParameters):
     )
     def map_view(self) -> pn.pane:
         """Create a map of the location selections"""
-        return _map_view(selections=self, stations_gdf=self._stations_gdf)
+        return _map_view(
+            selections=self,
+            stations_gdf=self._stations_gdf,
+            boundaries=self._geographies,
+        )
 
 
-class Select(DataParametersWithPanes):
+DataParametersWithPanes = ClimateDataSelection
+
+
+class Select(ClimateDataSelection):
     """Class for storing and displaying data retrieval parameters interactively.
-    DataParameters class can be used instead if you don't need to visually show
+    ClimateDataSelection can be used instead if you do not need to show
     the parameters.
 
     """
@@ -626,10 +1354,6 @@ def _selections_param_to_panel(self) -> dict:
         value="e.g. 15 means a 30yr window",
         name="Years around Global Warming Level (+/-)",
     )
-    all_touched = pn.widgets.Checkbox.from_param(
-        self.param.all_touched, name="Include cells touching edge of the selection area"
-    )
-
     widgets_dict = {
         "area_average": area_average,
         "area_subset": area_subset,
@@ -653,7 +1377,6 @@ def _selections_param_to_panel(self) -> dict:
         "variable_type": variable_type,
         "warming_level": warming_level,
         "warming_level_window": warming_level_window,
-        "all_touched": all_touched,
     }
     text_dict = {
         "area_average_text": area_average_text,
@@ -676,7 +1399,7 @@ def _selections_param_to_panel(self) -> dict:
 def _display_select(self) -> pn.Card:
     """Called by Select at the beginning of the workflow, to capture user
     selections. Displays panel of widgets from which to make selections.
-    Modifies DataParameters object, which is used by retrieve() to build an
+    Modifies ClimateDataSelection, which is used by retrieve() to build an
     appropriate xarray Dataset.
 
     Returns
@@ -773,7 +1496,6 @@ def _display_select(self) -> pn.Card:
         widgets["longitude"],
         widgets["area_average_text"],
         widgets["area_average"],
-        widgets["all_touched"],
         pn.Spacer(
             height=150
         ),  # Need to add empty space to make card larger to fit all the stations
