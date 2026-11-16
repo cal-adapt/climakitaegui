@@ -1,7 +1,9 @@
 """Tests for ClimateData selector query translation."""
 
-import geopandas as gpd
+from unittest.mock import patch
+
 import dask.array as da
+import geopandas as gpd
 import xarray as xr
 from shapely.geometry import Point, box
 
@@ -216,6 +218,24 @@ class TestSelectionTranslation:
         assert list(results["LOCA2"].data_vars) == ["tasmax"]
         assert isinstance(results["WRF"]["t2max"].data, da.Array)
         assert isinstance(results["LOCA2"]["tasmax"].data, da.Array)
+
+    def test_retrieve_applies_area_average_to_gridded_results(self):
+        """Apply the existing area-average helper after data retrieval."""
+        selection = ClimateDataSelection(
+            session_factory=lambda activity: _FakeSelectionSession(activity),
+            option_factory=_FakeOptionFactory(),
+            data_catalog=_FakeDataCatalog(),
+            variable_descriptions=[_variable_description("t2", "Dynamical")],
+        )
+        selection.area_average = "Yes"
+
+        with patch(
+            "climakitae.util.utils.area_average", side_effect=lambda dataset: dataset
+        ) as area_average:
+            result = selection.retrieve()
+
+        assert list(result.data_vars) == ["t2"]
+        area_average.assert_called_once_with(result)
 
     def test_build_queries_keeps_mixed_activities_and_user_processors_separate(self):
         """Build one query for each activity and preserve selection transforms."""
