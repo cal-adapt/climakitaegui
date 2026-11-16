@@ -218,7 +218,9 @@ class TestClimateDataSelectionViews:
 
         # Verify _map_view was called with the right parameters
         mock_map_view.assert_called_once_with(
-            selections=mock_data_params, stations_gdf=mock_data_params._stations_gdf
+            selections=mock_data_params,
+            stations_gdf=mock_data_params._stations_gdf,
+            boundaries=mock_data_params._geographies,
         )
 
 
