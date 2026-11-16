@@ -1,6 +1,8 @@
 """Tests for ClimateData selector query translation."""
 
 import geopandas as gpd
+import dask.array as da
+import xarray as xr
 from shapely.geometry import Point, box
 
 from climakitaegui.core.data_interface import ClimateDataSelection, _build_queries
@@ -18,6 +20,11 @@ class _FakeSelectionSession:
 
     def set_selections(self, changes):
         self.selection.update(changes)
+
+    def retrieve(self):
+        """Return one lazy dataset for the selected variable."""
+        variable_id = self.selection["variable_id"]
+        return xr.Dataset({variable_id: ("time", da.from_array([1.0], chunks=1))})
 
     def options(self, field):
         if field == "variable_id":
@@ -174,6 +181,41 @@ class TestSelectionTranslation:
         assert sessions["LOCA2"].selection["source_id"] == ["loca-model"]
         assert sessions["WRF"].selection["institution_id"] == "UCLA"
         assert "institution_id" not in sessions["LOCA2"].selection
+
+    def test_retrieve_returns_named_lazy_results_for_mixed_activities(self):
+        """Return separate lazy datasets for mixed WRF and LOCA2 selections."""
+        sessions = {}
+        selection = ClimateDataSelection(
+            session_factory=lambda activity: sessions.setdefault(
+                activity, _FakeSelectionSession(activity)
+            ),
+            option_factory=_FakeOptionFactory(),
+            data_catalog=_FakeDataCatalog(),
+            variable_descriptions=[
+                _variable_description(
+                    "t2max",
+                    "Dynamical",
+                    timescale="daily",
+                    display_name="Max Temperature",
+                ),
+                _variable_description(
+                    "tasmax",
+                    "Statistical",
+                    timescale="daily",
+                    display_name="Max Temperature",
+                ),
+            ],
+        )
+        selection.downscaling_method = "Dynamical+Statistical"
+        selection.variable = "Max Temperature"
+
+        results = selection.retrieve()
+
+        assert set(results) == {"WRF", "LOCA2"}
+        assert list(results["WRF"].data_vars) == ["t2max"]
+        assert list(results["LOCA2"].data_vars) == ["tasmax"]
+        assert isinstance(results["WRF"]["t2max"].data, da.Array)
+        assert isinstance(results["LOCA2"]["tasmax"].data, da.Array)
 
     def test_build_queries_keeps_mixed_activities_and_user_processors_separate(self):
         """Build one query for each activity and preserve selection transforms."""
