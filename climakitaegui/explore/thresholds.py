@@ -1,11 +1,15 @@
 """Backend functions and classes for building the thresholds GUI."""
 
+from collections.abc import Mapping
+from typing import Any
+
 import panel as pn
 import param
+import xarray as xr
 
-from climakitaegui.core.data_interface import DataParametersWithPanes
+from climakitae.core.constants import UNSET
+from climakitaegui.core.data_interface import ClimateDataSelection
 from climakitaegui.explore.threshold_tools import plot_exceedance_count
-from climakitae.explore.thresholds import get_threshold_data
 from climakitae.explore.threshold_tools import (
     get_exceedance_count,
     exceedance_plot_title,
@@ -20,7 +24,73 @@ param.parameterized.docstring_describe_params = False
 param.parameterized.docstring_signature = False
 
 
-class ThresholdParameters(DataParametersWithPanes):
+def _retrieve_threshold_data(
+    selection: ClimateDataSelection, *, convert: bool = True
+) -> dict[str, xr.DataArray]:
+    """Retrieve the selected variable for each activity and convert its units."""
+    activity_ids = selection.variable_ids_by_activity
+    if not activity_ids:
+        raise ValueError(
+            "Select an available variable before retrieving threshold data."
+        )
+
+    results = selection.retrieve()
+    if isinstance(results, Mapping):
+        datasets = results
+        if set(datasets) != set(activity_ids):
+            raise ValueError(
+                "Retrieved activities do not match the selected activities: "
+                f"expected {sorted(activity_ids)}, got {sorted(datasets)}."
+            )
+    else:
+        if len(activity_ids) != 1:
+            raise ValueError(
+                "A single dataset was returned for multiple selected activities."
+            )
+        activity_id = next(iter(activity_ids))
+        datasets = {activity_id: results}
+
+    data = {}
+    for activity_id, variable_id in activity_ids.items():
+        dataset = datasets[activity_id]
+        if variable_id not in dataset.data_vars:
+            raise KeyError(
+                f"Retrieved {activity_id} dataset does not contain "
+                f"selected variable {variable_id!r}."
+            )
+        variable = dataset[variable_id]
+        if convert and selection.units is not None:
+            variable = convert_units(da=variable, selected_units=selection.units)
+        data[activity_id] = variable
+    return data
+
+
+def _convert_threshold_units(
+    data: Mapping[str, xr.DataArray], selected_units: str | None
+) -> dict[str, xr.DataArray]:
+    """Convert each activity's raw variable to the selected display units."""
+    if selected_units is None:
+        return dict(data)
+    return {
+        activity_id: convert_units(da=variable, selected_units=selected_units)
+        for activity_id, variable in data.items()
+    }
+
+
+def _combine_activity_data(data: Mapping[str, xr.DataArray]) -> xr.DataArray:
+    """Return one array, with an activity dimension when results are mixed."""
+    if not data:
+        raise ValueError("No activity data is available.")
+    if len(data) == 1:
+        return next(iter(data.values()))
+    return xr.concat(
+        list(data.values()),
+        dim=xr.IndexVariable("activity_id", list(data)),
+        join="outer",
+    )
+
+
+class ThresholdParameters(ClimateDataSelection):
     """An object that holds the data options parameters for theexplore.thresholds panel.
 
     Attributes
@@ -85,11 +155,24 @@ class ThresholdParameters(DataParametersWithPanes):
         self.area_subset = "CA counties"
         self.cached_area = ["Los Angeles County"]
 
-        # Get the underlying dataarray
-        self.da = get_threshold_data(self)
+        self._raw_data_by_activity = _retrieve_threshold_data(self, convert=False)
+        self._set_threshold_units()
 
-        self.threshold_value = round(self.da.mean().values.item())
+        self.threshold_value = round(self.da.mean().compute().item())
         self.param.threshold_value.label = f"Value (units: {self.units})"
+
+    def _selection_dict(self) -> dict[str, Any]:
+        """Leave unit conversion to the GUI after retrieval."""
+        selection = super()._selection_dict()
+        selection["units"] = None
+        return selection
+
+    def _set_threshold_units(self) -> None:
+        """Set converted activity data and the combined threshold input."""
+        self.data_by_activity = _convert_threshold_units(
+            self._raw_data_by_activity, self.units
+        )
+        self.da = _combine_activity_data(self.data_by_activity)
 
     # For reloading plot
     reload_plot = param.Action(
@@ -123,24 +206,34 @@ class ThresholdParameters(DataParametersWithPanes):
         """If the button was clicked and the location, variable, or units were
         changed, reload the data from AWS"""
         if self.changed_loc_and_var:
-            self.da = get_threshold_data(self)
+            self._raw_data_by_activity = _retrieve_threshold_data(self, convert=False)
             self.changed_loc_and_var = False
+            self.changed_units = True
         if self.changed_units:
-            self.da = convert_units(da=self.da, selected_units=self.units)
-            self.threshold_value = round(self.da.mean().values.item())
+            self._set_threshold_units()
+            self.threshold_value = round(self.da.mean().compute().item())
             self.param.threshold_value.label = f"Value (units: {self.units})"
             self.changed_units = False
 
     def transform_data(self):
-        return get_exceedance_count(
-            self.da,
-            threshold_value=self.threshold_value,
-            threshold_direction=self.threshold_direction,
-            duration1=(self.duration1_length, self.duration1_type),
-            period=(self.period_length, self.period_type),
-            groupby=(self.group_length, self.group_type),
-            duration2=(self.duration2_length, self.duration2_type),
-            smoothing=self.num_timesteps if self.smoothing == "Running mean" else None,
+        return _combine_activity_data(
+            {
+                activity_id: get_exceedance_count(
+                    variable,
+                    threshold_value=self.threshold_value,
+                    threshold_direction=self.threshold_direction,
+                    duration1=(self.duration1_length, self.duration1_type),
+                    period=(self.period_length, self.period_type),
+                    groupby=(self.group_length, self.group_type),
+                    duration2=(self.duration2_length, self.duration2_type),
+                    smoothing=(
+                        self.num_timesteps
+                        if self.smoothing == "Running mean"
+                        else UNSET
+                    ),
+                )
+                for activity_id, variable in self.data_by_activity.items()
+            }
         )
 
     @param.depends("reload_plot", "reload_data", watch=False)

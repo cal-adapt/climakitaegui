@@ -25,10 +25,14 @@ def plot_exceedance_count(exceedance_count: xr.DataArray) -> pn.Column:
     pn.Column
 
     """
+    by = ["simulation"]
+    if "activity_id" in exceedance_count.dims:
+        by.append("activity_id")
+
     plot_obj = exceedance_count.hvplot.line(
         x="time",
         widget_location="bottom",
-        by="simulation",
+        by=by,
         groupby=["scenario"],
         title="",
         fontsize={"ylabel": "10pt"},

@@ -2,7 +2,6 @@ from climakitaegui.explore.thresholds import (
     ThresholdParameters,
     thresholds_visualize,
 )
-from climakitaegui.explore.warming import WarmingLevels
 
 
 class Thresholds(ThresholdParameters):
@@ -25,5 +24,17 @@ def thresholds(option=1):
     return Thresholds(option=option)
 
 
+def __getattr__(name: str):
+    """Load legacy warming exports only when a caller requests them."""
+    if name == "WarmingLevels":
+        from climakitaegui.explore.warming import WarmingLevels
+
+        return WarmingLevels
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 def warming_levels():
+    """Create the warming-level explorer."""
+    from climakitaegui.explore.warming import WarmingLevels
+
     return WarmingLevels()
