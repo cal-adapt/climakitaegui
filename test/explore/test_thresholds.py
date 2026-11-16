@@ -1,6 +1,7 @@
 """Tests for the ClimateData-backed threshold panel."""
 
 import xarray as xr
+import pytest
 
 from climakitaegui.explore.thresholds import (
     _convert_threshold_units,
@@ -45,3 +46,14 @@ class TestThresholdDataRetrieval:
         assert data["LOCA2"].item() == 10
         assert data["WRF"].attrs["units"] == "degC"
         assert data["LOCA2"].attrs["units"] == "degC"
+
+    def test_retrieve_rejects_missing_selected_variable(self):
+        """Do not substitute another variable when a selected one is missing."""
+        selection = _FakeSelection()
+        selection.retrieve = lambda: {
+            "WRF": xr.Dataset({"other": ("time", [1.0])}),
+            "LOCA2": xr.Dataset({"tas": ("time", [2.0])}),
+        }
+
+        with pytest.raises(KeyError, match="selected variable 't2'"):
+            _retrieve_threshold_data(selection)
