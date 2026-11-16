@@ -1,6 +1,7 @@
 """Tests for ClimateData selector query translation."""
 
 import geopandas as gpd
+from shapely.geometry import Point, box
 
 from climakitaegui.core.data_interface import ClimateDataSelection, _build_queries
 
@@ -21,16 +22,12 @@ class _FakeSelectionSession:
     def options(self, field):
         if field == "variable_id":
             if self.selection.get("table_id") == "day":
-                return {"WRF": ["t2max"], "LOCA2": ["tasmax"]}[
-                    self.activity_id
-                ]
+                return {"WRF": ["t2max"], "LOCA2": ["tasmax"]}[self.activity_id]
             return {"WRF": ["t2"], "LOCA2": ["tas"]}[self.activity_id]
         if field == "experiment_id":
             return ["historical", "reanalysis", "ssp245"]
         if field == "source_id":
-            return {"WRF": ["wrf-model"], "LOCA2": ["loca-model"]}[
-                self.activity_id
-            ]
+            return {"WRF": ["wrf-model"], "LOCA2": ["loca-model"]}[self.activity_id]
         return []
 
 
@@ -80,6 +77,51 @@ def _variable_description(
 class TestSelectionTranslation:
     """Test translation from GUI selections to per-activity queries."""
 
+    def test_selector_filters_stations_to_selected_boundary(self):
+        """Show only stations that intersect the selected map area."""
+        stations = gpd.GeoDataFrame(
+            {
+                "station": ["inside", "outside"],
+                "geometry": [Point(-122, 37), Point(-120, 37)],
+            },
+            crs="EPSG:4326",
+        )
+
+        class FakeBoundaries:
+            """Provide one controlled state geometry."""
+
+            def get_states(self, state):
+                """Return the requested test geometry."""
+                assert state == "CA"
+                return gpd.GeoDataFrame(
+                    geometry=[box(-123, 36, -121, 38)],
+                    crs="EPSG:4326",
+                )
+
+        class FakeDataCatalog:
+            """Provide stations and public boundary accessors."""
+
+            boundaries = FakeBoundaries()
+
+            def __getitem__(self, key):
+                """Return the station geometry table."""
+                assert key == "stations"
+                return stations
+
+        selection = ClimateDataSelection(
+            session_factory=lambda activity: _FakeSelectionSession(activity),
+            option_factory=_FakeOptionFactory(),
+            data_catalog=FakeDataCatalog(),
+            variable_descriptions=[
+                _variable_description("t2", "Dynamical", timescale="monthly, hourly"),
+            ],
+        )
+        selection.data_type = "Stations"
+        selection.area_subset = "states"
+        selection.cached_area = ["CA"]
+
+        assert selection.param.stations.objects == ["inside"]
+
     def test_selector_owns_activity_query_without_legacy_base(self):
         """Create a GUI selection with persistent public ClimateData state."""
         sessions = {}
@@ -107,7 +149,10 @@ class TestSelectionTranslation:
                 "t2max", "Dynamical", timescale="daily", display_name="Max Temperature"
             ),
             _variable_description(
-                "tasmax", "Statistical", timescale="daily", display_name="Max Temperature"
+                "tasmax",
+                "Statistical",
+                timescale="daily",
+                display_name="Max Temperature",
             ),
         ]
         selection = ClimateDataSelection(
@@ -189,9 +234,9 @@ class TestSelectionTranslation:
             "stations": ["KSAC"],
             "simulation": [],
         }
-        station_query = _build_queries(
-            station_selection, variable_ids={"WRF": "t2"}
-        )["WRF"]
+        station_query = _build_queries(station_selection, variable_ids={"WRF": "t2"})[
+            "WRF"
+        ]
         assert station_query["processes"]["bias_adjust_model_to_station"] == {
             "stations": ["KSAC"]
         }
@@ -214,4 +259,3 @@ class TestSelectionTranslation:
                 "warming_level_window": 10,
             }
         }
-
