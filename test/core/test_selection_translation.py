@@ -20,6 +20,10 @@ class _FakeSelectionSession:
 
     def options(self, field):
         if field == "variable_id":
+            if self.selection.get("table_id") == "day":
+                return {"WRF": ["t2max"], "LOCA2": ["tasmax"]}[
+                    self.activity_id
+                ]
             return {"WRF": ["t2"], "LOCA2": ["tas"]}[self.activity_id]
         if field == "experiment_id":
             return ["historical", "reanalysis", "ssp245"]
@@ -53,14 +57,20 @@ class _FakeDataCatalog:
         raise KeyError(key)
 
 
-def _variable_description(variable_id, downscaling_method):
+def _variable_description(
+    variable_id,
+    downscaling_method,
+    *,
+    timescale="monthly",
+    display_name="Air Temperature at 2m",
+):
     """Create one visible variable metadata record for a test."""
     return {
         "variable_id": variable_id,
         "downscaling_method": downscaling_method,
-        "timescale": "monthly",
+        "timescale": timescale,
         "unit": "K",
-        "display_name": "Air Temperature at 2m",
+        "display_name": display_name,
         "extended_description": "Air temperature.",
         "colormap": "ae_orange",
         "show": "TRUE",
@@ -88,6 +98,37 @@ class TestSelectionTranslation:
         assert selection.variable_ids_by_activity == {"WRF": "t2"}
         assert sessions["WRF"].selection["institution_id"] == "UCLA"
         assert "data_interface" not in sessions["WRF"].selection
+
+    def test_selector_keeps_mixed_activity_variables_and_models_separate(self):
+        """Build independent WRF and LOCA2 queries from one selector."""
+        sessions = {}
+        descriptions = [
+            _variable_description(
+                "t2max", "Dynamical", timescale="daily", display_name="Max Temperature"
+            ),
+            _variable_description(
+                "tasmax", "Statistical", timescale="daily", display_name="Max Temperature"
+            ),
+        ]
+        selection = ClimateDataSelection(
+            session_factory=lambda activity: sessions.setdefault(
+                activity, _FakeSelectionSession(activity)
+            ),
+            option_factory=_FakeOptionFactory(),
+            data_catalog=_FakeDataCatalog(),
+            variable_descriptions=descriptions,
+        )
+
+        selection.downscaling_method = "Dynamical+Statistical"
+        selection.variable = "Max Temperature"
+        selection.simulation = ["wrf-model", "loca-model"]
+
+        assert sessions["WRF"].selection["variable_id"] == "t2max"
+        assert sessions["LOCA2"].selection["variable_id"] == "tasmax"
+        assert sessions["WRF"].selection["source_id"] == ["wrf-model"]
+        assert sessions["LOCA2"].selection["source_id"] == ["loca-model"]
+        assert sessions["WRF"].selection["institution_id"] == "UCLA"
+        assert "institution_id" not in sessions["LOCA2"].selection
 
     def test_build_queries_keeps_mixed_activities_and_user_processors_separate(self):
         """Build one query for each activity and preserve selection transforms."""
