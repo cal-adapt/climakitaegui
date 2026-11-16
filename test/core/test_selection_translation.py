@@ -247,6 +247,7 @@ class TestSelectionTranslation:
             "approach": "Warming Level",
             "warming_level": [1.5, 2.0],
             "warming_level_window": 10,
+            "warming_level_months": [12, 1, 2],
             "stations": [],
         }
         warming_query = _build_queries(
@@ -257,5 +258,6 @@ class TestSelectionTranslation:
             "warming_level": {
                 "warming_levels": [1.5, 2.0],
                 "warming_level_window": 10,
+                "warming_level_months": [12, 1, 2],
             }
         }
