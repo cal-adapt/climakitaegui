@@ -157,18 +157,17 @@ class TestMapView:
         mock_ax.scatter.assert_called_once()
 
 
-class TestDataParametersWithPanes:
-    """Test the DataParametersWithPanes class."""
+class TestClimateDataSelectionViews:
+    """Test scenario and map views for the new selection state."""
 
     @pytest.fixture
     def mock_data_params(self):
         """Set up test fixtures."""
-        # Create a patched DataParametersWithPanes object
         with patch(
-            "climakitaegui.core.data_interface.DataParameters.__init__"
+            "climakitaegui.core.data_interface.ClimateDataSelection.__init__"
         ) as mock_init:
             mock_init.return_value = None
-            data_params = DataParametersWithPanes()
+            data_params = ClimateDataSelection()
             # Set required attributes
             data_params.time_slice = (2020, 2050)
             data_params.scenario_ssp = ["SSP2-4.5"]
@@ -176,6 +175,7 @@ class TestDataParametersWithPanes:
             data_params.downscaling_method = "Dynamical"
             data_params.approach = "Time"
             data_params._stations_gdf = gpd.GeoDataFrame()
+            data_params._geographies = MagicMock()
             data_params.area_subset = "none"
             data_params.resolution = "45 km"
             data_params.data_type = "Gridded"
@@ -226,7 +226,7 @@ class TestSelect:
     """Test the Select class."""
 
     @patch("climakitaegui.core.data_interface._display_select")
-    @patch("climakitaegui.core.data_interface.DataParametersWithPanes.__init__")
+    @patch("climakitaegui.core.data_interface.ClimateDataSelection.__init__")
     def test_show(self, mock_init, mock_display_select):
         """Test that show calls _display_select."""
         # Setup mocks
