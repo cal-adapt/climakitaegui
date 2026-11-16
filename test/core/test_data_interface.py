@@ -117,9 +117,7 @@ class TestMapView:
 
         return selections, stations_gdf
 
-    def test_map_view_uses_new_selection_state(
-        self, setup_map_view, monkeypatch
-    ):
+    def test_map_view_uses_new_selection_state(self, setup_map_view, monkeypatch):
         """Render grid and station selections with public boundary geometry."""
         selections, stations_gdf = setup_map_view
         mock_fig = _create_mock_figure()
@@ -168,6 +166,7 @@ class TestClimateDataSelectionViews:
         ) as mock_init:
             mock_init.return_value = None
             data_params = ClimateDataSelection()
+            param.Parameterized.__init__(data_params)
             # Set required attributes
             data_params.time_slice = (2020, 2050)
             data_params.scenario_ssp = ["SSP2-4.5"]
