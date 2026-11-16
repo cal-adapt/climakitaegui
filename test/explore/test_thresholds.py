@@ -2,6 +2,7 @@
 
 import importlib
 
+import numpy as np
 import pandas as pd
 import pytest
 import param
@@ -13,6 +14,7 @@ from climakitaegui.explore.thresholds import (
     _retrieve_threshold_data,
     ThresholdParameters,
 )
+from climakitaegui.explore.threshold_tools import plot_exceedance_count
 
 
 class _FakeSelection:
@@ -126,3 +128,32 @@ class TestThresholdTransform:
 
         assert result.name == "Count"
         assert result.item() == 48.0
+
+
+class TestThresholdPlot:
+    """Test plots retain activity labels for mixed results."""
+
+    def test_plot_groups_lines_by_activity_and_simulation(self):
+        """Create a distinct plotted series for each activity and model."""
+        data = xr.DataArray(
+            np.ones((4, 2, 1, 2)),
+            dims=("time", "simulation", "scenario", "activity_id"),
+            coords={
+                "time": pd.date_range("2020-01-01", periods=4),
+                "simulation": ["wrf-model", "loca-model"],
+                "scenario": ["ssp370"],
+                "activity_id": ["WRF", "LOCA2"],
+            },
+            name="Count",
+        )
+
+        panel = plot_exceedance_count(data)
+        dynamic_map = panel.objects[0].objects[0].object
+        series = dynamic_map["ssp370"]
+
+        assert set(series.keys()) == {
+            ("wrf-model", "WRF"),
+            ("wrf-model", "LOCA2"),
+            ("loca-model", "WRF"),
+            ("loca-model", "LOCA2"),
+        }
