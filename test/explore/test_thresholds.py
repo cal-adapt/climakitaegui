@@ -1,11 +1,16 @@
 """Tests for the ClimateData-backed threshold panel."""
 
-import xarray as xr
-import pytest
+import importlib
 
+import pytest
+import param
+import xarray as xr
+
+from climakitae.core.constants import UNSET
 from climakitaegui.explore.thresholds import (
     _convert_threshold_units,
     _retrieve_threshold_data,
+    ThresholdParameters,
 )
 
 
@@ -57,3 +62,37 @@ class TestThresholdDataRetrieval:
 
         with pytest.raises(KeyError, match="selected variable 't2'"):
             _retrieve_threshold_data(selection)
+
+
+class TestThresholdTransform:
+    """Test threshold calculations for activity-separated input arrays."""
+
+    def test_transform_keeps_all_activities_and_disables_default_smoothing(
+        self, monkeypatch
+    ):
+        """Transform each activity and retain its label in the combined result."""
+        calls = []
+
+        def fake_count(data, **options):
+            calls.append(options)
+            return data
+
+        threshold_module = importlib.import_module("climakitaegui.explore.thresholds")
+        monkeypatch.setattr(threshold_module, "get_exceedance_count", fake_count)
+        selection = object.__new__(ThresholdParameters)
+        param.Parameterized.__init__(selection)
+        selection.data_by_activity = {
+            "WRF": xr.DataArray(
+                [1.0], dims="time", coords={"time": [0]}, name="temperature"
+            ),
+            "LOCA2": xr.DataArray(
+                [2.0], dims="time", coords={"time": [0]}, name="temperature"
+            ),
+        }
+
+        result = selection.transform_data()
+
+        assert result.activity_id.values.tolist() == ["WRF", "LOCA2"]
+        assert result.sel(activity_id="LOCA2").item() == 2.0
+        assert len(calls) == 2
+        assert all(options["smoothing"] is UNSET for options in calls)
