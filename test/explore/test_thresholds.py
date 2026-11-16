@@ -42,6 +42,15 @@ class _FakeSelection:
 class TestThresholdDataRetrieval:
     """Test explicit activity and variable selection for threshold inputs."""
 
+    def test_selection_defers_unit_conversion_to_gui(self):
+        """Do not convert units in both the backend query and the GUI."""
+        selection = object.__new__(ThresholdParameters)
+        param.Parameterized.__init__(selection)
+        selection.param.units.objects = ["K", "degC"]
+        selection.units = "degC"
+
+        assert selection._selection_dict()["units"] is None
+
     def test_retrieve_selects_each_variable_and_converts_units(self):
         """Keep both activity results and convert each selected variable."""
         raw_data = _retrieve_threshold_data(_FakeSelection(), convert=False)
