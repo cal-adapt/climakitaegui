@@ -2,19 +2,19 @@
 
 import importlib
 
-import numpy as np
 import pandas as pd
-import pytest
 import param
+import panel as pn
+import pytest
 import xarray as xr
 
 from climakitae.core.constants import UNSET
 from climakitaegui.explore.thresholds import (
     _convert_threshold_units,
     _retrieve_threshold_data,
+    _threshold_result_view,
     ThresholdParameters,
 )
-from climakitaegui.explore.threshold_tools import plot_exceedance_count
 
 
 class _FakeSelection:
@@ -104,8 +104,9 @@ class TestThresholdTransform:
 
         result = selection.transform_data()
 
-        assert result.activity_id.values.tolist() == ["WRF", "LOCA2"]
-        assert result.sel(activity_id="LOCA2").item() == 2.0
+        assert set(result) == {"WRF", "LOCA2"}
+        assert result["WRF"].item() == 1.0
+        assert result["LOCA2"].item() == 2.0
         assert len(calls) == 2
         assert all(options["smoothing"] is UNSET for options in calls)
 
@@ -126,34 +127,55 @@ class TestThresholdTransform:
 
         result = selection.transform_data()
 
-        assert result.name == "Count"
-        assert result.item() == 48.0
+        assert result["WRF"].name == "Count"
+        assert result["WRF"].item() == 48.0
 
 
 class TestThresholdPlot:
     """Test plots retain activity labels for mixed results."""
 
-    def test_plot_groups_lines_by_activity_and_simulation(self):
-        """Create a distinct plotted series for each activity and model."""
-        data = xr.DataArray(
-            np.ones((4, 2, 1, 2)),
-            dims=("time", "simulation", "scenario", "activity_id"),
-            coords={
-                "time": pd.date_range("2020-01-01", periods=4),
-                "simulation": ["wrf-model", "loca-model"],
-                "scenario": ["ssp370"],
-                "activity_id": ["WRF", "LOCA2"],
-            },
-            name="Count",
+    def test_mixed_results_use_separate_activity_tabs(self, monkeypatch):
+        """Keep each activity's model set and metadata in its own tab."""
+        threshold_module = importlib.import_module("climakitaegui.explore.thresholds")
+        monkeypatch.setattr(
+            threshold_module, "exceedance_plot_title", lambda result: result.name
+        )
+        monkeypatch.setattr(
+            threshold_module, "exceedance_plot_subtitle", lambda result: "subtitle"
+        )
+        monkeypatch.setattr(
+            threshold_module,
+            "plot_exceedance_count",
+            lambda result: pn.pane.Str("plot"),
+        )
+        results = {
+            "WRF": xr.DataArray([1.0], dims="time", name="t2"),
+            "LOCA2": xr.DataArray([2.0], dims="time", name="tas"),
+        }
+
+        view = _threshold_result_view(results)
+
+        assert isinstance(view, pn.Tabs)
+        assert view._names == ["WRF", "LOCA2"]
+
+    def test_single_activity_keeps_a_simple_plot(self, monkeypatch):
+        """Do not add an activity tab when only one result is selected."""
+        threshold_module = importlib.import_module("climakitaegui.explore.thresholds")
+        monkeypatch.setattr(
+            threshold_module, "exceedance_plot_title", lambda result: result.name
+        )
+        monkeypatch.setattr(
+            threshold_module, "exceedance_plot_subtitle", lambda result: "subtitle"
+        )
+        monkeypatch.setattr(
+            threshold_module,
+            "plot_exceedance_count",
+            lambda result: pn.pane.Str("plot"),
         )
 
-        panel = plot_exceedance_count(data)
-        dynamic_map = panel.objects[0].objects[0].object
-        series = dynamic_map["ssp370"]
+        view = _threshold_result_view(
+            {"WRF": xr.DataArray([1.0], dims="time", name="t2")}
+        )
 
-        assert set(series.keys()) == {
-            ("wrf-model", "WRF"),
-            ("wrf-model", "LOCA2"),
-            ("loca-model", "WRF"),
-            ("loca-model", "LOCA2"),
-        }
+        assert isinstance(view, pn.Column)
+        assert not isinstance(view, pn.Tabs)

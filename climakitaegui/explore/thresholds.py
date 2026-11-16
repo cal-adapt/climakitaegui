@@ -27,7 +27,28 @@ param.parameterized.docstring_signature = False
 def _retrieve_threshold_data(
     selection: ClimateDataSelection, *, convert: bool = True
 ) -> dict[str, xr.DataArray]:
-    """Retrieve the selected variable for each activity and convert its units."""
+    """Retrieve the selected variable for each activity.
+
+    Parameters
+    ----------
+    selection : ClimateDataSelection
+        GUI selection that owns the current ClimateData query.
+    convert : bool, default True
+        Convert each result to the selected units. Set this to False when the
+        caller needs to retain source units for later conversion.
+
+    Returns
+    -------
+    dict[str, xarray.DataArray]
+        Selected variable arrays keyed by activity ID.
+
+    Raises
+    ------
+    ValueError
+        If the retrieval does not match the selected activities.
+    KeyError
+        If a returned dataset does not contain its selected variable.
+    """
     activity_ids = selection.variable_ids_by_activity
     if not activity_ids:
         raise ValueError(
@@ -78,7 +99,18 @@ def _convert_threshold_units(
 
 
 def _combine_activity_data(data: Mapping[str, xr.DataArray]) -> xr.DataArray:
-    """Return one array, with an activity dimension when results are mixed."""
+    """Combine activity arrays for summary calculations.
+
+    Parameters
+    ----------
+    data : Mapping[str, xarray.DataArray]
+        Data arrays keyed by activity ID.
+
+    Returns
+    -------
+    xarray.DataArray
+        One array, with an activity dimension when results are mixed.
+    """
     if not data:
         raise ValueError("No activity data is available.")
     if len(data) == 1:
@@ -90,8 +122,47 @@ def _combine_activity_data(data: Mapping[str, xr.DataArray]) -> xr.DataArray:
     )
 
 
+def _threshold_result_view(
+    data: Mapping[str, xr.DataArray],
+) -> pn.viewable.Viewable:
+    """Create one threshold plot per activity.
+
+    Parameters
+    ----------
+    data : Mapping[str, xarray.DataArray]
+        Threshold results keyed by activity ID.
+
+    Returns
+    -------
+    panel.viewable.Viewable
+        One plot for a single activity, or labeled tabs for multiple activities.
+
+    Raises
+    ------
+    ValueError
+        If there are no results to plot.
+    """
+    if not data:
+        raise ValueError("No threshold results are available to plot.")
+
+    activity_views = [
+        (
+            activity_id,
+            pn.Column(
+                exceedance_plot_title(result),
+                exceedance_plot_subtitle(result),
+                plot_exceedance_count(result),
+            ),
+        )
+        for activity_id, result in data.items()
+    ]
+    if len(activity_views) == 1:
+        return activity_views[0][1]
+    return pn.Tabs(*activity_views)
+
+
 class ThresholdParameters(ClimateDataSelection):
-    """An object that holds the data options parameters for theexplore.thresholds panel.
+    """An object that holds the data options for the thresholds panel.
 
     Attributes
     ----------
@@ -216,31 +287,34 @@ class ThresholdParameters(ClimateDataSelection):
             self.changed_units = False
 
     def transform_data(self):
-        return _combine_activity_data(
-            {
-                activity_id: get_exceedance_count(
-                    variable,
-                    threshold_value=self.threshold_value,
-                    threshold_direction=self.threshold_direction,
-                    duration1=(self.duration1_length, self.duration1_type),
-                    period=(self.period_length, self.period_type),
-                    groupby=(self.group_length, self.group_type),
-                    duration2=(self.duration2_length, self.duration2_type),
-                    smoothing=(
-                        self.num_timesteps
-                        if self.smoothing == "Running mean"
-                        else UNSET
-                    ),
-                )
-                for activity_id, variable in self.data_by_activity.items()
-            }
-        )
+        """Calculate threshold counts separately for each selected activity.
+
+        Returns
+        -------
+        dict[str, xarray.DataArray]
+            Threshold counts keyed by activity ID.
+        """
+        return {
+            activity_id: get_exceedance_count(
+                variable,
+                threshold_value=self.threshold_value,
+                threshold_direction=self.threshold_direction,
+                duration1=(self.duration1_length, self.duration1_type),
+                period=(self.period_length, self.period_type),
+                groupby=(self.group_length, self.group_type),
+                duration2=(self.duration2_length, self.duration2_type),
+                smoothing=(
+                    self.num_timesteps if self.smoothing == "Running mean" else UNSET
+                ),
+            )
+            for activity_id, variable in self.data_by_activity.items()
+        }
 
     @param.depends("reload_plot", "reload_data", watch=False)
     def view(self):
         try:
             to_plot = self.transform_data()
-            obj = plot_exceedance_count(to_plot)
+            result_view = _threshold_result_view(to_plot)
         except Exception as e:
             # Display any raised Errors (instead of plotting) if any of the
             # user specifications are incompatible or not yet implemented.
@@ -249,9 +323,7 @@ class ThresholdParameters(ClimateDataSelection):
             pn.widgets.Button.from_param(
                 self.param.reload_plot, button_type="primary", width=150, height=30
             ),
-            exceedance_plot_title(to_plot),
-            exceedance_plot_subtitle(to_plot),
-            obj,
+            result_view,
         )
 
     @param.depends("smoothing")
