@@ -2,6 +2,7 @@
 
 import importlib
 
+import pandas as pd
 import pytest
 import param
 import xarray as xr
@@ -96,3 +97,23 @@ class TestThresholdTransform:
         assert result.sel(activity_id="LOCA2").item() == 2.0
         assert len(calls) == 2
         assert all(options["smoothing"] is UNSET for options in calls)
+
+    def test_transform_counts_hourly_events_without_smoothing(self):
+        """Run the released backend exceedance function with default panel options."""
+        selection = object.__new__(ThresholdParameters)
+        param.Parameterized.__init__(selection)
+        selection.data_by_activity = {
+            "WRF": xr.DataArray(
+                [1.0] * 48,
+                dims="time",
+                coords={"time": pd.date_range("2020-01-01", periods=48, freq="h")},
+                attrs={"frequency": "hourly", "units": "degC"},
+                name="t2",
+            )
+        }
+        selection.threshold_value = 0.0
+
+        result = selection.transform_data()
+
+        assert result.name == "Count"
+        assert result.item() == 48.0
