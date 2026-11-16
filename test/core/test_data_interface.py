@@ -14,7 +14,7 @@ from matplotlib.figure import Figure
 from shapely.geometry import Point, Polygon
 
 from climakitaegui.core.data_interface import (
-    DataParametersWithPanes,
+    ClimateDataSelection,
     Select,
     _add_res_to_ax,
     _display_select,
@@ -97,7 +97,11 @@ class TestMapView:
         selections = MagicMock()
         selections.area_subset = "none"
         selections.resolution = "45 km"
-        selections.data_type = "Grid"
+        selections.data_type = "Gridded"
+        selections.cached_area = []
+        selections.latitude = (32.5, 42)
+        selections.longitude = (-125.5, -114)
+        selections.stations = []
 
         # Create a mock stations dataframe
         geometry = [Point(x, y) for x, y in [(-122, 37), (-118, 34)]]
@@ -113,111 +117,44 @@ class TestMapView:
 
         return selections, stations_gdf
 
-    @patch("climakitaegui.core.data_interface._add_res_to_ax")
-    @patch("climakitaegui.core.data_interface.pn.pane.Matplotlib")
-    @patch("climakitaegui.core.data_interface._get_subarea")
-    @patch("climakitaegui.core.data_interface.Figure")
-    def test_map_view_grid_data(
-        self,
-        mock_figure,
-        mock_get_subarea,
-        mock_matplotlib_pane,
-        mock_add_res,
-        setup_map_view,
+    def test_map_view_uses_new_selection_state(
+        self, setup_map_view, monkeypatch
     ):
-        """Test _map_view with grid data."""
+        """Render grid and station selections with public boundary geometry."""
         selections, stations_gdf = setup_map_view
-
-        # Setup mocks with all required methods
         mock_fig = _create_mock_figure()
         mock_ax = _create_mock_axes()
-        mock_figure.return_value = mock_fig
+        monkeypatch.setattr(
+            "climakitaegui.core.data_interface.Figure", MagicMock(return_value=mock_fig)
+        )
         mock_fig.add_subplot.return_value = mock_ax
+        monkeypatch.setattr(
+            "climakitaegui.core.data_interface.pn.pane.Matplotlib",
+            MagicMock(return_value=MagicMock()),
+        )
+        mock_add_res = MagicMock()
+        monkeypatch.setattr(
+            "climakitaegui.core.data_interface._add_res_to_ax", mock_add_res
+        )
+        geometry = gpd.GeoDataFrame(
+            geometry=[Point(-122, 37).buffer(1)], crs="EPSG:4326"
+        )
+        monkeypatch.setattr(
+            "climakitaegui.core.data_interface._get_subarea_geometry",
+            MagicMock(return_value=geometry),
+        )
 
-        # Mock the Matplotlib pane
-        mock_pane = MagicMock()
-        mock_matplotlib_pane.return_value = mock_pane
+        _map_view(selections, stations_gdf, MagicMock())
 
-        # Call the function
-        _ = _map_view(selections, stations_gdf)
-
-        # Verify the correct calls were made
         mock_ax.set_extent.assert_called_once()
         mock_ax.add_feature.assert_called()
         mock_ax.scatter.assert_not_called()
-        mock_add_res.assert_called()
+        mock_add_res.assert_called_once()
 
-    @patch("climakitaegui.core.data_interface._add_res_to_ax")
-    @patch("climakitaegui.core.data_interface.pn.pane.Matplotlib")
-    @patch("climakitaegui.core.data_interface._get_subarea")
-    @patch("climakitaegui.core.data_interface.Figure")
-    def test_map_view_station_data(
-        self,
-        mock_figure,
-        mock_get_subarea,
-        mock_matplotlib_pane,
-        mock_add_res,
-        setup_map_view,
-    ):
-        """Test _map_view with station data."""
-        selections, stations_gdf = setup_map_view
-
-        # Setup mocks
-        mock_fig = _create_mock_figure()
-        mock_ax = _create_mock_axes()
-        mock_figure.return_value = mock_fig
-        mock_fig.add_subplot.return_value = mock_ax
-
-        # Mock the Matplotlib pane
-        mock_pane = MagicMock()
-        mock_matplotlib_pane.return_value = mock_pane
-
-        # Change data_type to Station
-        selections.data_type = "Station"
-        selections.station = ["Station1"]
-
-        # Call the function
-        _ = _map_view(selections, stations_gdf)
-
-        # Verify the correct calls were made for station data
-        mock_ax.set_extent.assert_called_once()
-        mock_ax.add_feature.assert_called()
+        selections.data_type = "Stations"
+        selections.stations = ["Station1"]
+        _map_view(selections, stations_gdf, MagicMock())
         mock_ax.scatter.assert_called_once()
-
-    @patch("climakitaegui.core.data_interface._add_res_to_ax")
-    @patch("climakitaegui.core.data_interface.pn.pane.Matplotlib")
-    @patch("climakitaegui.core.data_interface._get_subarea")
-    @patch("climakitaegui.core.data_interface.Figure")
-    def test_map_view_resolution_display(
-        self,
-        mock_figure,
-        mock_get_subarea,
-        mock_matplotlib_pane,
-        mock_add_res,
-        setup_map_view,
-    ):
-        """Test that resolution boundaries are displayed correctly."""
-        selections, stations_gdf = setup_map_view
-
-        # Setup mocks
-        mock_fig = _create_mock_figure()
-        mock_ax = _create_mock_axes()
-        mock_figure.return_value = mock_fig
-        mock_fig.add_subplot.return_value = mock_ax
-
-        # Mock the Matplotlib pane
-        mock_pane = MagicMock()
-        mock_matplotlib_pane.return_value = mock_pane
-
-        # Test with different resolutions
-        for resolution in ["45 km", "9 km", "3 km"]:
-            selections.resolution = resolution
-            _ = _map_view(selections, stations_gdf)
-
-            # Verify _add_res_to_ax was called with the right parameters
-            mock_add_res.assert_called()
-            # Reset the mock for next iteration
-            mock_add_res.reset_mock()
 
 
 class TestDataParametersWithPanes:
