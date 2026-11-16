@@ -47,3 +47,47 @@ class TestSelectionTranslation:
                 "convert_units": "degC",
             }
 
+    def test_build_queries_maps_station_and_warming_level_modes(self):
+        """Map station correction and warming-level selections to processors."""
+        station_selection = {
+            "downscaling_method": "Dynamical",
+            "data_type": "Stations",
+            "approach": "Time",
+            "timescale": "hourly",
+            "resolution": "9 km",
+            "scenario_historical": ["Historical Climate"],
+            "scenario_ssp": [],
+            "time_slice": (2010, 2014),
+            "area_subset": "none",
+            "cached_area": [],
+            "units": None,
+            "area_average": "No",
+            "stations": ["KSAC"],
+            "simulation": [],
+        }
+        station_query = _build_queries(
+            station_selection, variable_ids={"WRF": "t2"}
+        )["WRF"]
+        assert station_query["processes"]["bias_adjust_model_to_station"] == {
+            "stations": ["KSAC"]
+        }
+
+        warming_selection = {
+            **station_selection,
+            "data_type": "Gridded",
+            "approach": "Warming Level",
+            "warming_level": [1.5, 2.0],
+            "warming_level_window": 10,
+            "stations": [],
+        }
+        warming_query = _build_queries(
+            warming_selection, variable_ids={"WRF": "t2max"}
+        )["WRF"]
+        assert "experiment_id" not in warming_query
+        assert warming_query["processes"] == {
+            "warming_level": {
+                "warming_levels": [1.5, 2.0],
+                "warming_level_window": 10,
+            }
+        }
+
