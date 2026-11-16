@@ -24,7 +24,7 @@ body:
       description: Where are you running our software?
       options:
         - Analytics Engine JupyterHub
-        - Local with conda environment (please specify version)
+        - Local with uv environment (please specify Python and package versions)
         - Local with Docker image (please specify version)
         - SageMaker
         - GoogleCloud

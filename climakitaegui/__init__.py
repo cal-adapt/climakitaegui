@@ -1,5 +1,9 @@
-from climakitaegui.core.data_interface import Select
-from climakitaegui.core.data_view import view
+try:
+    from climakitaegui.core.data_interface import Select
+    from climakitaegui.core.data_view import view
+except Exception:  # pragma: no cover - optional legacy GUI dependencies
+    Select = None
+    view = None
 
 try:
     from importlib.metadata import version as _version

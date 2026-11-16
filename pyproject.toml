@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "climakitaegui"
+version = "1.3.0"
+description = "Climate data analysis toolkit GUI support"
+readme = "README.md"
+requires-python = ">=3.12,<3.14"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+authors = [{ name = "Cal-Adapt Analytics Engine Team", email = "analytics@cal-adapt.org" }]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: POSIX :: Linux",
+    "Development Status :: 1 - Planning",
+]
+dependencies = [
+    "climakitae==1.6.0",
+    "geoviews==1.14.0",
+    "holoviews==1.20.2",
+    "hvplot==0.11.3",
+    "ipython==8.17.2",
+    "matplotlib==3.10.3",
+    "panel==1.7.1",
+    "xclim>0.56.0,<1.0",
+]
+
+[project.optional-dependencies]
+docs = [
+    "nbsphinx",
+    "seaborn==0.12.0",
+    "sphinx==7.2.6",
+    "sphinx-book-theme==1.1.0",
+    "sphinx-design==0.5.0",
+]
+
+[project.urls]
+Repository = "https://github.com/cal-adapt/climakitaegui"
+
+[dependency-groups]
+dev = [
+    "black",
+    "cftime",
+    "pytest",
+]
+
+[tool.setuptools.packages.find]
+include = ["climakitaegui*"]
+
+[tool.setuptools.package-data]
+"*" = ["data/*.csv", "data/cmaps/*.txt"]
+
+[tool.pytest.ini_options]
+testpaths = ["test"]
