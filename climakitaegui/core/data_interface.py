@@ -10,6 +10,136 @@ import cartopy.crs as ccrs
 from climakitae.core.data_interface import _get_subarea, DataParameters
 
 
+_ACTIVITIES_BY_METHOD = {
+    "Dynamical": ("WRF",),
+    "Statistical": ("LOCA2",),
+    "Dynamical+Statistical": ("WRF", "LOCA2"),
+}
+_TABLE_IDS_BY_TIMESCALE = {"hourly": "1hr", "daily": "day", "monthly": "mon"}
+_GRID_LABELS_BY_RESOLUTION = {"45 km": "d01", "9 km": "d02", "3 km": "d03"}
+_EXPERIMENT_IDS_BY_SCENARIO = {
+    "Historical Climate": "historical",
+    "Historical Reconstruction": "reanalysis",
+    "SSP 2-4.5": "ssp245",
+    "SSP 3-7.0": "ssp370",
+    "SSP 5-8.5": "ssp585",
+}
+
+
+def _build_queries(
+    selections: dict,
+    *,
+    variable_ids: dict[str, str],
+) -> dict[str, dict]:
+    """Translate GUI selections into one ClimateData query per activity.
+
+    Parameters
+    ----------
+    selections : dict
+        User-facing selector values.
+    variable_ids : dict[str, str]
+        Backend variable identifier for each selected activity.
+
+    Returns
+    -------
+    dict[str, dict]
+        Query dictionaries keyed by backend activity ID.
+
+    Raises
+    ------
+    ValueError
+        If the selected mode or a required selection is unsupported.
+
+    """
+    method = selections.get("downscaling_method")
+    try:
+        activity_ids = _ACTIVITIES_BY_METHOD[method]
+    except KeyError as exc:
+        raise ValueError(f"Unsupported downscaling method: {method!r}") from exc
+
+    queries = {}
+    for activity_id in activity_ids:
+        variable_id = variable_ids.get(activity_id)
+        if not variable_id:
+            raise ValueError(f"No variable is available for {activity_id}.")
+
+        query = {
+            "catalog": "cadcat",
+            "activity_id": activity_id,
+            "variable_id": variable_id,
+        }
+        if activity_id == "WRF":
+            query["institution_id"] = "UCLA"
+
+        timescale = selections.get("timescale")
+        if timescale is not None:
+            query["table_id"] = _TABLE_IDS_BY_TIMESCALE[timescale]
+
+        resolution = selections.get("resolution")
+        if resolution is not None:
+            query["grid_label"] = _GRID_LABELS_BY_RESOLUTION[resolution]
+
+        simulations = selections.get("simulation")
+        if simulations:
+            query["source_id"] = list(simulations)
+
+        processes = {}
+        if selections.get("approach") == "Warming Level":
+            warming_levels = selections.get("warming_level", [])
+            if not warming_levels:
+                raise ValueError("Select at least one warming level.")
+            processes["warming_level"] = {
+                "warming_levels": list(warming_levels),
+                "warming_level_window": selections["warming_level_window"],
+            }
+        elif selections.get("approach") == "Time":
+            experiment_ids = [
+                _EXPERIMENT_IDS_BY_SCENARIO[scenario]
+                for scenario in (
+                    selections.get("scenario_historical", [])
+                    + selections.get("scenario_ssp", [])
+                )
+                if scenario in _EXPERIMENT_IDS_BY_SCENARIO
+            ]
+            if experiment_ids:
+                query["experiment_id"] = experiment_ids
+            time_slice = selections.get("time_slice")
+            if time_slice is not None:
+                processes["time_slice"] = tuple(time_slice)
+        else:
+            raise ValueError("Select a time or warming-level approach.")
+
+        area_subset = selections.get("area_subset", "none")
+        if area_subset == "lat/lon":
+            processes["clip"] = (
+                tuple(selections["latitude"]),
+                tuple(selections["longitude"]),
+            )
+        elif area_subset != "none":
+            boundaries = selections.get("cached_area", [])
+            if not boundaries:
+                raise ValueError("Select at least one spatial boundary.")
+            processes["clip"] = list(boundaries)
+
+        units = selections.get("units")
+        if units:
+            processes["convert_units"] = units
+
+        if selections.get("data_type") == "Stations":
+            stations = selections.get("stations", [])
+            if not stations:
+                raise ValueError("Select at least one weather station.")
+            processes["bias_adjust_model_to_station"] = {
+                "stations": list(stations)
+            }
+
+        if processes:
+            query["processes"] = processes
+        queries[activity_id] = query
+
+    return queries
+
+
 def _add_res_to_ax(
     poly: Polygon,
     ax: Axes,
