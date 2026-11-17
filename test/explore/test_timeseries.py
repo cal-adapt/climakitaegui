@@ -120,4 +120,30 @@ class TestTimeSeriesTransforms:
             (31 + 9 * 28 + 5 * 31) / 90 if monthly else 5
         )
 
+    @pytest.mark.parametrize("separate_seasons", [False, True])
+    def test_extremes_keep_simulations_and_separate_seasons(self, separate_seasons):
+        """Calculate min, max, and percentiles without mixing simulation values."""
+        data = _series()
+        explorer = TimeSeries(
+            data,
+            anomaly=False,
+            extremes=["Min", "Max", "Percentile"],
+            percentile=0.5,
+            separate_seasons=separate_seasons,
+        )
+        result = explorer.output_current().compute()
+        assert result.sizes["sim"] == 2
+        if separate_seasons:
+            assert set(result.season.values) == {"DJF", "MAM"}
+            result = result.sel(season="DJF")
+            expected = [1.0, 3.0, 2.0]
+        else:
+            expected = [1.0, 5.0, 3.0]
+        np.testing.assert_allclose(
+            result.sel(sim="WRF_model_a").squeeze(), expected
+        )
+        np.testing.assert_allclose(
+            result.sel(sim="WRF_model_b").squeeze(), np.array(expected) + 10
+        )
+
 
