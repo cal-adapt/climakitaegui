@@ -1,10 +1,10 @@
 """Tests for ClimateData-backed warming-level calculations."""
 
+import holoviews as hv
 import numpy as np
 import param
 import pytest
 import xarray as xr
-import holoviews as hv
 
 from climakitaegui.explore.warming import (
     IPCCVisualize,
@@ -56,6 +56,7 @@ class TestWarmingLevelsCalculation:
             warming_levels = ["1.2"]
             anom = "Yes"
             anomaly_reference_level = 1.5
+            loca2_runtime_acknowledged = True
 
             def retrieve(self):
                 """Return one dataset per selected activity."""
@@ -74,6 +75,57 @@ class TestWarmingLevelsCalculation:
         assert result["WRF"].sel(warming_level="1.2").item() == -2
         assert result["LOCA2"].sel(warming_level="1.2").item() == -5
         assert set(explorer.sliced_data) == {"WRF", "LOCA2"}
+
+    @pytest.mark.parametrize(
+        "activities, acknowledged",
+        [
+            ({"LOCA2": "tasmax"}, False),
+            ({"WRF": "t2max", "LOCA2": "tasmax"}, False),
+            ({"LOCA2": "tasmax"}, True),
+            ({"WRF": "t2max"}, False),
+        ],
+    )
+    def test_calculate_requires_loca2_runtime_confirmation(
+        self, activities, acknowledged
+    ):
+        """Block LOCA2 retrieval until confirmed without blocking WRF."""
+
+        class FakeSelection:
+            """Record retrievals for the selected activities."""
+
+            variable_ids_by_activity = activities
+            warming_levels = ["2.0"]
+            anom = "No"
+            anomaly_reference_level = 0.8
+            loca2_runtime_acknowledged = acknowledged
+            retrievals = 0
+
+            def retrieve(self):
+                """Return small warming windows for each activity."""
+                self.retrievals += 1
+                data = xr.DataArray(
+                    [[[3.0, 5.0]]],
+                    dims=("warming_level", "sim", "time_delta"),
+                    coords={"warming_level": [2.0], "sim": ["model"]},
+                )
+                return {
+                    activity: xr.Dataset({variable: data})
+                    for activity, variable in activities.items()
+                }
+
+        selection = FakeSelection()
+        explorer = WarmingLevels(wl_params=selection)
+        if "LOCA2" in activities and not acknowledged:
+            with pytest.raises(ValueError, match="Confirm the runtime warning"):
+                explorer.calculate()
+            assert selection.retrievals == 0
+            selection.loca2_runtime_acknowledged = True
+
+        result = explorer.calculate()
+
+        assert selection.retrievals == 1
+        snapshots = result.values() if isinstance(result, dict) else [result]
+        assert all(snapshot.item() == 4.0 for snapshot in snapshots)
 
 
 class TestWarmingLevelAnomalies:
@@ -188,9 +240,7 @@ class TestWarmingLevelAnomalies:
             reference_level=1.5,
         )
 
-        np.testing.assert_allclose(
-            snapshots.sel(warming_level="1.2"), [-3.0, 2.0]
-        )
+        np.testing.assert_allclose(snapshots.sel(warming_level="1.2"), [-3.0, 2.0])
         np.testing.assert_allclose(
             windows.sel(warming_level="1.2"),
             [[-4.0, -2.0], [0.0, 4.0]],
