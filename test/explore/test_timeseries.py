@@ -146,4 +146,33 @@ class TestTimeSeriesTransforms:
             result.sel(sim="WRF_model_b").squeeze(), np.array(expected) + 10
         )
 
+    def test_seasonal_transforms_keep_time_order_and_input_unchanged(self):
+        """Remove a repeating monthly cycle and smooth each season independently."""
+        dates = xr.date_range(
+            "2001-01-01", periods=24, freq="MS", calendar="noleap", use_cftime=True
+        )
+        values = np.tile(np.arange(12.0), 2)
+        data = xr.DataArray(
+            da.from_array(values, chunks=6),
+            dims="time",
+            coords={"time": dates},
+            attrs={"frequency": "mon"},
+        )
+        explorer = TimeSeries(
+            data,
+            remove_seasonal_cycle=True,
+            separate_seasons=True,
+            smoothing="Running Mean",
+            num_timesteps=3,
+        )
+        result = explorer.output_current().compute()
+
+        assert result.time.to_index().equals(data.time.to_index())
+        np.testing.assert_allclose(result.dropna("time"), 0)
+        np.testing.assert_allclose(data.compute(), values)
+        explorer.choices.anomaly = False
+        assert not explorer.choices.remove_seasonal_cycle
+        explorer.choices.remove_seasonal_cycle = True
+        assert explorer.choices.anomaly
+
 
