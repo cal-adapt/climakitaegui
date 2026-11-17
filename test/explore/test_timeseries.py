@@ -140,9 +140,7 @@ class TestTimeSeriesTransforms:
             expected = [1.0, 3.0, 2.0]
         else:
             expected = [1.0, 5.0, 3.0]
-        np.testing.assert_allclose(
-            result.sel(sim="WRF_model_a").squeeze(), expected
-        )
+        np.testing.assert_allclose(result.sel(sim="WRF_model_a").squeeze(), expected)
         np.testing.assert_allclose(
             result.sel(sim="WRF_model_b").squeeze(), np.array(expected) + 10
         )
@@ -203,5 +201,3 @@ class TestTimeSeriesPanel:
         assert panel.get_root() is not None
         simulation_dim = "simulation" if legacy_dimensions else "sim"
         assert explorer.output_current().sizes[simulation_dim] == 2
-
-

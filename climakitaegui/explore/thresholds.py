@@ -56,7 +56,7 @@ def _retrieve_threshold_data(
         )
 
     results = selection.retrieve()
-    if isinstance(results, Mapping):
+    if isinstance(results, Mapping) and not isinstance(results, xr.Dataset):
         datasets = results
         if set(datasets) != set(activity_ids):
             raise ValueError(
