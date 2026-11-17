@@ -5,6 +5,54 @@ import param
 import xarray as xr
 
 from climakitaegui.explore.warming import WarmingLevelChoose, _warming_level_windows
+from climakitaegui.explore.warming import WarmingLevels
+
+
+class TestWarmingLevelsCalculation:
+    """Test result normalization and activity-specific snapshots."""
+
+    def test_calculate_keeps_named_activities_and_selects_explicit_variables(self):
+        """Calculate snapshots for the selected variable in each activity."""
+
+        def make_dataset(variable_id, baseline, target):
+            """Create a dataset with an unrelated variable before the target."""
+            data = xr.DataArray(
+                [[target, target], [baseline, baseline]],
+                dims=("warming_level", "time_delta"),
+                coords={"warming_level": [1.2, 1.5], "time_delta": [-1, 0]},
+            ).expand_dims(sim=["model-r1"])
+            return xr.Dataset(
+                {
+                    "unselected": data + 100,
+                    variable_id: data,
+                }
+            )
+
+        class FakeSelection:
+            """Return named activity datasets and selected variable IDs."""
+
+            variable_ids_by_activity = {"WRF": "t2max", "LOCA2": "tasmax"}
+            warming_levels = ["1.2"]
+            anom = "Yes"
+            anomaly_reference_level = 1.5
+
+            def retrieve(self):
+                """Return one dataset per selected activity."""
+                return {
+                    "WRF": make_dataset("t2max", baseline=10, target=8),
+                    "LOCA2": make_dataset("tasmax", baseline=25, target=20),
+                }
+
+        explorer = WarmingLevels(wl_params=FakeSelection())
+
+        result = explorer.calculate()
+
+        assert set(result) == {"WRF", "LOCA2"}
+        assert result["WRF"].name == "t2max"
+        assert result["LOCA2"].name == "tasmax"
+        assert result["WRF"].sel(warming_level="1.2").item() == -2
+        assert result["LOCA2"].sel(warming_level="1.2").item() == -5
+        assert set(explorer.sliced_data) == {"WRF", "LOCA2"}
 
 
 class TestWarmingLevelAnomalies:
