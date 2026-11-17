@@ -100,4 +100,24 @@ class TestTimeSeriesTransforms:
         with pytest.raises(ValueError, match="does not overlap"):
             explorer.output_current()
 
+    @pytest.mark.parametrize("monthly", [True, False])
+    def test_running_mean_uses_month_weights_only_for_monthly_data(self, monthly):
+        """Keep centered-window edges missing and use the correct time weights."""
+        dates = pd.date_range("2001-01-01", periods=3, freq="MS" if monthly else "D")
+        data = xr.DataArray(
+            da.from_array([1.0, 9.0, 5.0], chunks=2),
+            dims="time",
+            coords={"time": dates},
+            attrs={"frequency": "mon" if monthly else "day"},
+        )
+        explorer = TimeSeries(
+            data, anomaly=False, smoothing="Running Mean", num_timesteps=3
+        )
+        result = explorer.output_current().compute()
+
+        assert np.isnan(result.isel(time=[0, 2])).all()
+        assert result.isel(time=1).item() == pytest.approx(
+            (31 + 9 * 28 + 5 * 31) / 90 if monthly else 5
+        )
+
 
