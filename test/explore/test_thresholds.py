@@ -44,6 +44,18 @@ class _FakeSelection:
 class TestThresholdDataRetrieval:
     """Test explicit activity and variable selection for threshold inputs."""
 
+    def test_retrieve_accepts_single_activity_dataset(self):
+        """Do not treat Dataset variable names as activity identifiers."""
+        selection = _FakeSelection()
+        selection.variable_ids_by_activity = {"WRF": "t2"}
+        dataset = selection.retrieve()["WRF"]
+        selection.retrieve = lambda: dataset
+
+        result = _retrieve_threshold_data(selection, convert=False)
+
+        assert set(result) == {"WRF"}
+        xr.testing.assert_identical(result["WRF"], dataset["t2"])
+
     def test_selection_defers_unit_conversion_to_gui(self):
         """Do not convert units in both the backend query and the GUI."""
         selection = object.__new__(ThresholdParameters)
