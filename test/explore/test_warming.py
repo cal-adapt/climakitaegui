@@ -11,6 +11,7 @@ from climakitaegui.explore.warming import (
     WarmingLevelChoose,
     WarmingLevels,
     _normalize_warming_datasets,
+    _unavailable_simulations,
     _warming_level_windows,
 )
 
@@ -77,6 +78,16 @@ class TestWarmingLevelsCalculation:
 
 class TestWarmingLevelAnomalies:
     """Test reference-window anomaly calculations."""
+
+    def test_unavailable_simulations_are_identified_for_the_view(self):
+        """List simulations with no target or reference data."""
+        snapshot = xr.DataArray(
+            [[1.0, 2.0], [np.nan, np.nan]],
+            dims=("simulation", "lat"),
+            coords={"simulation": ["available", "missing"], "lat": [35, 36]},
+        )
+
+        assert _unavailable_simulations(snapshot) == ["missing"]
 
     def test_absolute_warming_snapshot_does_not_subtract_reference(self):
         """Return the target-window mean when anomaly mode is off."""
