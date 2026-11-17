@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import dask.array as da
 import geopandas as gpd
+import param
 import xarray as xr
 from shapely.geometry import Point, box
 
@@ -323,3 +324,22 @@ class TestSelectionTranslation:
                 "warming_level_months": [12, 1, 2],
             }
         }
+
+    def test_selection_snapshot_passes_warming_level_months(self):
+        """Preserve selected months from GUI state through query translation."""
+        selection = object.__new__(ClimateDataSelection)
+        param.Parameterized.__init__(selection)
+        selection.approach = "Warming Level"
+        selection.warming_level = [1.5, 2.0]
+        selection.warming_level_months = [12, 1, 2]
+
+        query = _build_queries(
+            selection._selection_dict(),
+            variable_ids={"WRF": "t2max"},
+        )["WRF"]
+
+        assert query["processes"]["warming_level"]["warming_level_months"] == [
+            12,
+            1,
+            2,
+        ]
