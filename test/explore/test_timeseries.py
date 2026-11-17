@@ -43,3 +43,17 @@ class TestTimeSeriesInputs:
         assert result.attrs["units"] == "K"
         assert result.attrs["timeseries: anomaly"] == "False"
         assert "timeseries: anomaly" not in data.attrs
+
+    @pytest.mark.parametrize(
+        ("data", "message"),
+        [
+            (_series().expand_dims(x=[0, 1]), "one grid cell"),
+            (_series().isel(time=slice(0, 0)), "nonempty time"),
+            (_series().isel(time=[1, 0, 2]), "unique and increasing"),
+            (_series().assign_coords(time=[1, 2, 3]), "calendar dates"),
+        ],
+    )
+    def test_invalid_inputs_fail_explicitly(self, data, message):
+        """Reject ambiguous spatial reductions and invalid time coordinates."""
+        with pytest.raises(ValueError, match=message):
+            TimeSeries(data)
