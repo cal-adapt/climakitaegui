@@ -1,13 +1,35 @@
 """Tests for ClimateData-backed warming-level calculations."""
 
 import numpy as np
+import param
 import xarray as xr
 
-from climakitaegui.explore.warming import _warming_level_windows
+from climakitaegui.explore.warming import WarmingLevelChoose, _warming_level_windows
 
 
 class TestWarmingLevelAnomalies:
     """Test reference-window anomaly calculations."""
+
+    def test_reference_choices_keep_cooler_targets_and_exclude_equal_target(self):
+        """Use the selected reference level and retain lower target levels."""
+        selection = object.__new__(WarmingLevelChoose)
+        param.Parameterized.__init__(selection)
+        selection.approach = "Warming Level"
+
+        assert selection.anom_reference == "historical (0.8 degC)"
+        assert selection.anomaly_reference_level == 0.8
+        assert "0.8" not in selection.warming_levels
+        assert "1.2" in selection.warming_levels
+        assert selection._selection_dict()["warming_level"] == list(
+            np.asarray([0.8, 1.0, 1.2, 1.5, 2.0, 2.5, 3.0, 4.0])
+        )
+
+        selection.anom_reference = "present day (1.5 deg C)"
+
+        assert selection.anomaly_reference_level == 1.5
+        assert "1.5" not in selection.warming_levels
+        assert "1.2" in selection.warming_levels
+        assert 1.5 in selection._selection_dict()["warming_level"]
 
     def test_missing_reference_window_stays_unavailable_per_simulation(self):
         """Retain simulations with missing reference data as NaN results."""
