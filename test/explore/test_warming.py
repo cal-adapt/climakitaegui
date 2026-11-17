@@ -9,6 +9,36 @@ from climakitaegui.explore.warming import _warming_level_windows
 class TestWarmingLevelAnomalies:
     """Test reference-window anomaly calculations."""
 
+    def test_missing_reference_window_stays_unavailable_per_simulation(self):
+        """Retain simulations with missing reference data as NaN results."""
+        data = xr.DataArray(
+            [
+                [[8.0], [9.0]],
+                [[10.0], [np.nan]],
+            ],
+            dims=("warming_level", "sim", "time_delta"),
+            coords={
+                "warming_level": [1.2, 1.5],
+                "sim": ["sim-a", "sim-b"],
+                "time_delta": [0],
+            },
+            name="temperature",
+        )
+
+        _, snapshots = _warming_level_windows(
+            data,
+            warming_levels=["1.2"],
+            anomaly=True,
+            reference_level=1.5,
+        )
+
+        assert snapshots.sel(warming_level="1.2").sim.values.tolist() == [
+            "sim-a",
+            "sim-b",
+        ]
+        assert snapshots.sel(warming_level="1.2", sim="sim-a").item() == -2.0
+        assert np.isnan(snapshots.sel(warming_level="1.2", sim="sim-b").item())
+
     def test_anomaly_uses_each_simulation_reference_and_keeps_cooler_targets(self):
         """Subtract each simulation's reference mean from its target window."""
         data = xr.DataArray(
