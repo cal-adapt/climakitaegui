@@ -2,14 +2,32 @@
 
 import numpy as np
 import param
+import pytest
 import xarray as xr
 
-from climakitaegui.explore.warming import WarmingLevelChoose, _warming_level_windows
-from climakitaegui.explore.warming import WarmingLevels
+from climakitaegui.explore.warming import (
+    WarmingLevelChoose,
+    WarmingLevels,
+    _normalize_warming_datasets,
+    _warming_level_windows,
+)
 
 
 class TestWarmingLevelsCalculation:
     """Test result normalization and activity-specific snapshots."""
+
+    def test_normalization_rejects_missing_selected_variable(self):
+        """Do not plot an unrelated variable when the requested one is absent."""
+
+        class FakeSelection:
+            """Declare the selected activity and variable."""
+
+            variable_ids_by_activity = {"WRF": "t2max"}
+
+        with pytest.raises(KeyError, match="selected variable 't2max'"):
+            _normalize_warming_datasets(
+                FakeSelection(), {"WRF": xr.Dataset({"tasmax": ("time", [1.0])})}
+            )
 
     def test_calculate_keeps_named_activities_and_selects_explicit_variables(self):
         """Calculate snapshots for the selected variable in each activity."""
