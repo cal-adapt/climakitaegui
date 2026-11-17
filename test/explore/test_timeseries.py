@@ -1,5 +1,7 @@
 """Tests for ClimateData time-series inputs and GUI-owned transformations."""
 
+import datetime as dt
+
 import dask.array as da
 import numpy as np
 import pandas as pd
@@ -57,3 +59,22 @@ class TestTimeSeriesInputs:
         """Reject ambiguous spatial reductions and invalid time coordinates."""
         with pytest.raises(ValueError, match=message):
             TimeSeries(data)
+
+    def test_from_selection_uses_selected_variable_through_adapter(self):
+        """Use the GUI retrieval contract without changing the saved selection."""
+
+        class Selection:
+            """Provide one already configured ClimateData selection."""
+
+            variable_ids_by_activity = {"WRF": "t2"}
+
+            def retrieve(self):
+                """Return the adapter's Dataset result without computing it."""
+                return xr.Dataset({"other": _series() + 100, "t2": _series()})
+
+        selection = Selection()
+        explorer = TimeSeries.from_selection(selection, anomaly=False)
+        xr.testing.assert_equal(explorer.output_current(), _series())
+        assert selection.variable_ids_by_activity == {"WRF": "t2"}
+
+
