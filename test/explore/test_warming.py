@@ -4,8 +4,10 @@ import numpy as np
 import param
 import pytest
 import xarray as xr
+import holoviews as hv
 
 from climakitaegui.explore.warming import (
+    IPCCVisualize,
     WarmingLevelChoose,
     WarmingLevels,
     _normalize_warming_datasets,
@@ -184,3 +186,15 @@ class TestWarmingLevelAnomalies:
         )
         assert snapshots.attrs["units"] == "K"
         assert snapshots.attrs["anomaly_reference_warming_level"] == 1.5
+
+
+class TestIPCCVisualize:
+    """Test the IPCC warming trajectory view."""
+
+    def test_plot_all_scenarios_returns_overlay(self):
+        """Keep the existing all-scenario IPCC plot available."""
+        visualizer = IPCCVisualize()
+
+        plot = visualizer.plot_warming_trajectories(warming_level=1.5)
+
+        assert isinstance(plot, hv.core.overlay.Overlay)
