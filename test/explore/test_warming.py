@@ -58,6 +58,30 @@ class TestWarmingLevelsCalculation:
 class TestWarmingLevelAnomalies:
     """Test reference-window anomaly calculations."""
 
+    def test_absolute_warming_snapshot_does_not_subtract_reference(self):
+        """Return the target-window mean when anomaly mode is off."""
+        data = xr.DataArray(
+            [[[3.0, 7.0]]],
+            dims=("warming_level", "sim", "time_delta"),
+            coords={
+                "warming_level": [2.0],
+                "sim": ["sim-a"],
+                "time_delta": [-1, 0],
+            },
+            name="temperature",
+            attrs={"units": "K"},
+        )
+
+        _, snapshots = _warming_level_windows(
+            data,
+            warming_levels=["2.0"],
+            anomaly=False,
+            reference_level=1.5,
+        )
+
+        assert snapshots.sel(warming_level="2.0", sim="sim-a").item() == 5.0
+        assert "anomaly_reference_warming_level" not in snapshots.attrs
+
     def test_reference_choices_keep_cooler_targets_and_exclude_equal_target(self):
         """Use the selected reference level and retain lower target levels."""
         selection = object.__new__(WarmingLevelChoose)
