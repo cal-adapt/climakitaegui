@@ -78,3 +78,26 @@ class TestTimeSeriesInputs:
         assert selection.variable_ids_by_activity == {"WRF": "t2"}
 
 
+class TestTimeSeriesTransforms:
+    """Test scientific transformations while retaining labeled simulations."""
+
+    def test_monthly_anomalies_weight_reference_and_keep_missing_simulation(self):
+        """Weight monthly means by days and never fill a missing reference."""
+        data = _series().where(_series().sim != "WRF_model_b")
+        explorer = TimeSeries(
+            data,
+            reference_range=(dt.date(2001, 1, 1), dt.date(2001, 2, 28)),
+        )
+        result = explorer.output_current().compute()
+        expected = np.array([1.0, 3.0, 5.0]) - (31 + 3 * 28) / 59
+
+        np.testing.assert_allclose(result.sel(sim="WRF_model_a"), expected)
+        assert result.sel(sim="WRF_model_b").isnull().all()
+        explorer.choices.reference_range = (
+            dt.date(1981, 1, 1),
+            dt.date(1982, 1, 1),
+        )
+        with pytest.raises(ValueError, match="does not overlap"):
+            explorer.output_current()
+
+
