@@ -8,6 +8,44 @@ import panel as pn
 import xarray as xr
 from climakitae.util.colormap import read_ae_colormap
 
+_SCENARIO_LABELS = {
+    "historical": "Historical Climate",
+    "ssp245": "SSP 2-4.5",
+    "ssp370": "SSP 3-7.0",
+    "ssp585": "SSP 5-8.5",
+}
+
+
+def _split_sim_dimension(da: xr.DataArray) -> xr.DataArray:
+    """Split ClimateData ``sim`` labels into ``simulation`` and ``scenario``.
+
+    ClimateData labels follow ``activity_institution_source_experiment_member``.
+    The simulation keeps the source and member; the scenario is the experiment.
+
+    Parameters
+    ----------
+    da : xr.DataArray
+        Data with a ``sim`` dimension.
+
+    Returns
+    -------
+    xr.DataArray
+        Data with ``simulation`` and ``scenario`` dimensions, or the input
+        renamed to ``simulation`` if any label does not follow the pattern.
+    """
+    simulations, scenarios = [], []
+    for label in da["sim"].values:
+        parts = str(label).split("_")
+        if len(parts) < 5:
+            return da.rename({"sim": "simulation"})
+        simulations.append(f"{parts[2]}_{parts[-1]}")
+        scenarios.append(_SCENARIO_LABELS.get(parts[3].lower(), parts[3]))
+    return (
+        da.assign_coords(simulation=("sim", simulations), scenario=("sim", scenarios))
+        .set_index(sim=["simulation", "scenario"])
+        .unstack("sim")
+    )
+
 
 def plot_exceedance_count(exceedance_count: xr.DataArray) -> pn.Column:
     """Create panel column object with embedded plots
@@ -19,17 +57,22 @@ def plot_exceedance_count(exceedance_count: xr.DataArray) -> pn.Column:
     Parameters
     ----------
     exceedance_count : xr.DataArray
+        Counts with a ClimateData ``sim`` dimension, or legacy ``simulation``
+        and ``scenario`` dimensions.
 
     Returns
     -------
     pn.Column
 
     """
+    if "sim" in exceedance_count.dims:
+        exceedance_count = _split_sim_dimension(exceedance_count)
+    groupby = ["scenario"] if "scenario" in exceedance_count.dims else []
     plot_obj = exceedance_count.hvplot.line(
         x="time",
         widget_location="bottom",
         by="simulation",
-        groupby=["scenario"],
+        groupby=groupby,
         title="",
         fontsize={"ylabel": "10pt"},
         legend="right",

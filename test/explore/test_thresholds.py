@@ -9,6 +9,10 @@ import pytest
 import xarray as xr
 
 from climakitae.core.constants import UNSET
+from climakitaegui.explore.threshold_tools import (
+    _split_sim_dimension,
+    plot_exceedance_count,
+)
 from climakitaegui.explore.thresholds import (
     _convert_threshold_units,
     _retrieve_threshold_data,
@@ -191,3 +195,56 @@ class TestThresholdPlot:
 
         assert isinstance(view, pn.Column)
         assert not isinstance(view, pn.Tabs)
+
+
+class TestExceedanceCountPlot:
+    """Test the exceedance plot with ClimateData result dimensions."""
+
+    def setup_method(self):
+        """Build counts with a ClimateData ``sim`` dimension."""
+        self.counts = xr.DataArray(
+            [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]],
+            dims=("sim", "time"),
+            coords={
+                "sim": [
+                    "LOCA2_UCSD_ACCESS-CM2_ssp245_r1i1p1f1",
+                    "LOCA2_UCSD_ACCESS-CM2_ssp370_r1i1p1f1",
+                    "LOCA2_UCSD_MIROC6_ssp370_r1i1p1f1",
+                ],
+                "time": pd.date_range("2030-01-01", periods=2, freq="YS"),
+            },
+            name="Count",
+        )
+
+    def test_split_sim_dimension_separates_model_and_scenario(self):
+        """Use the model and member as the line, and the SSP as the selector."""
+        result = _split_sim_dimension(self.counts)
+
+        assert set(result.dims) == {"simulation", "scenario", "time"}
+        assert sorted(result.scenario.values) == ["SSP 2-4.5", "SSP 3-7.0"]
+        assert result.sel(
+            simulation="MIROC6_r1i1p1f1", scenario="SSP 3-7.0"
+        ).values.tolist() == [5.0, 6.0]
+        assert (
+            result.sel(simulation="MIROC6_r1i1p1f1", scenario="SSP 2-4.5")
+            .isnull()
+            .all()
+        )
+
+    def test_split_sim_dimension_keeps_unparsed_labels(self):
+        """Plot labels that do not follow the pattern as simulations."""
+        counts = self.counts.assign_coords(sim=["a", "b", "c"])
+
+        result = _split_sim_dimension(counts)
+
+        assert result.dims == ("simulation", "time")
+        assert result.simulation.values.tolist() == ["a", "b", "c"]
+
+    @pytest.mark.parametrize("unparsed", [False, True])
+    def test_plot_accepts_climatedata_sim_dimension(self, unparsed):
+        """Render current threshold results without legacy dimensions."""
+        counts = (
+            self.counts.assign_coords(sim=["a", "b", "c"]) if unparsed else self.counts
+        )
+
+        assert isinstance(plot_exceedance_count(counts), pn.Column)

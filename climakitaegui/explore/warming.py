@@ -565,6 +565,8 @@ class WarmingLevelVisualize(param.Parameterized):
         self.variable_descriptions = pd.DataFrame(wl_params._variable_descriptions)
 
     def compute_stamps(self):
+        """Load the time-mean snapshots once, then build all postage stamps."""
+        self.gwl_snapshots = self.gwl_snapshots.compute()
         self.main_stamps = GCM_PostageStamps_MAIN_compute(self)
         self.stats_stamps = GCM_PostageStamps_STATS_compute(self)
 
@@ -1133,7 +1135,8 @@ def warming_levels_visualize(wl_viz: WarmingLevelVisualize) -> pn.Column:
     postage_stamps_MAIN = pn.Column(
         pn.widgets.StaticText(
             value=(
-                "Panels show the 30-year average centered on the year that each "
+                f"Panels show the {2 * wl_viz.wl_params.warming_level_window}-year "
+                "average centered on the year that each "
                 "GCM run (each panel) reaches the specified warming level. "
                 "If you selected 'Yes' for anomalies, maps show the target-window mean "
                 "minus the selected reference-window mean. "

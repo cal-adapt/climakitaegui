@@ -287,7 +287,11 @@ and [repository-scope decision](adr/0002-confine-backend-migration-to-gui.md).
 - Complete: migrate warming-level retrieval to the released processor. Compute reference-window anomalies by simulation and retain named WRF/LOCA2 results.
 - Complete: migrate time-series transformations and plots without `climakitae.explore.timeseries`. Preserve simulation labels, seasonal controls, weighted monthly means, and resampled statistics.
 - Complete: remove the agnostic module and the unused selector compatibility alias.
-- In progress: finish long-running LOCA2 warming validation and the remaining plotting-helper audit.
+- In progress: finish the plotting-helper audit. Remaining item: the core `view()` contract for Dataset input and the README example.
+- Complete: warming postage stamps compute the lazy time-mean snapshots once before plotting. Before this change, `_unavailable_simulations()` failed on Dask arrays. Panel text now states the selected window length instead of a fixed 30 years.
+- Complete: add `datashader` as a runtime dependency. The warming maps use `rasterize=True`, which requires it, and the old package metadata did not declare it.
+- Complete: threshold plots accept the ClimateData `sim` dimension. Labels split into `simulation` (model and member) and `scenario` (SSP). Labels in another form plot as simulations without a scenario selector. Legacy `simulation` and `scenario` dimensions still plot.
+- Complete: remove the TMY CDF helper and its test. Pre-computed climate profiles exist at `s3://cadcat/climate-profiles/` (TMY index: 525 files, 33 HadISD stations, four bias-adjusted WRF models, four GWL periods). A later feature can show them; climakitae 1.6.0 has no reader for this collection.
 - Selector validation: `uv run --locked python -m pytest test/core/test_data_interface.py test/core/test_selection_translation.py test/core/test_climate_data.py -q` passed 35 tests.
 - Current GUI validation before the time-series changes: `uv run --locked python -m pytest --no-header -q` passed 57 tests.
 - Live selector initialization completed with the released backend. It exposed WRF and the default `t2` variable.
@@ -302,6 +306,7 @@ and [repository-scope decision](adr/0002-confine-backend-migration-to-gui.md).
 - Single-activity threshold retrieval now distinguishes Dataset inputs from activity mappings. It had the same Dataset-as-Mapping defect as warming retrieval.
 - [Reduced LOCA2 ensemble research](loca2-reduced-ensemble-guidance.md) distinguishes the Krantz skill evaluation from General Use Projections.
 - Complete: LOCA2 uses only the five GUP model/member pairs. An empty model selection uses all five. A non-GUP model raises an error. The GUI filters exact members from the lazy result, because the backend has no member setter. A live monthly Sacramento County check returned five simulations with the published members.
+- LOCA2 warming validation: monthly `tasmax` for Sacramento County at 3 km returned seven anomaly levels against the 0.8°C reference. The 1.5°C anomaly computed to finite values for all 13 available GUP model/member/SSP runs. `calculate()` took 15.7 seconds. The backend also warned about incomplete 0.8°C windows for excluded EC-Earth3 `r4i1p1f1` simulations before the GUI filtered those members.
 - Follow-up: add an advanced option for more LOCA2 projections or the full ensemble.
 - Time-series validation: `uv run --locked python -m pytest --no-header -q --disable-warnings` passed 74 tests. Black passed for all five changed Python files. Isort passed for the new time-series implementation and tests.
 - Focused time-series tests passed 16 cases with 93% module coverage. The optional coverage plugin required preloading GUI dependencies because direct instrumented imports failed in NumPy/Dask and pyproj. No project dependency versions were changed.
@@ -406,7 +411,7 @@ Do not use the final displayed array size as a proxy for computation cost.
 | Core data views | Select variables explicitly and preserve supported plot return behavior unless a break is documented. |
 | Threshold plotting tools | Verify result dimensions, metadata, units, and geographic handling. |
 | Agnostic plotting helpers | Verify warming-level/time conversion and WRF/LOCA plots against the new results. |
-| TMY CDF plotting | Preserve this existing plotting helper; do not add a new TMY or AMY retrieval interface. |
+| TMY CDF plotting | Removed. Pre-computed climate profiles are a later feature; profile computation belongs to a separate tool. |
 
 Qualification must enumerate every actual retrieval branch before implementation.
 Include station data and every existing spatial and temporal selection format where supported by the established GUI.

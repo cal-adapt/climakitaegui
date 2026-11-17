@@ -1,5 +1,8 @@
 """Tests for ClimateData-backed warming-level calculations."""
 
+from types import SimpleNamespace
+
+import dask.array as da
 import holoviews as hv
 import numpy as np
 import param
@@ -9,11 +12,13 @@ import xarray as xr
 from climakitaegui.explore.warming import (
     IPCCVisualize,
     WarmingLevelChoose,
+    WarmingLevelVisualize,
     WarmingLevels,
     _normalize_warming_datasets,
     _unavailable_simulations,
     _warming_level_windows,
 )
+from climakitaegui.core.data_interface import _load_variable_descriptions
 
 
 class TestWarmingLevelsCalculation:
@@ -270,3 +275,42 @@ class TestIPCCVisualize:
         plot = visualizer.plot_warming_trajectories(warming_level=1.5)
 
         assert isinstance(plot, hv.core.overlay.Overlay)
+
+
+class TestWarmingLevelVisualize:
+    """Test postage stamps built from lazy ClimateData snapshots."""
+
+    def test_compute_stamps_loads_lazy_snapshots_and_lists_missing_runs(self):
+        """Compute lazy snapshots once, then build stamps for every level."""
+        sims = [f"wrf_ucla_model{i}_ssp370_r1i1p1f1" for i in range(3)]
+        values = np.random.default_rng(0).random((2, 3, 4, 4))
+        values[0, 1] = np.nan
+        snapshots = xr.DataArray(
+            da.from_array(values, chunks=1),
+            dims=("warming_level", "all_sims", "lat", "lon"),
+            coords={
+                "warming_level": ["1.5", "2.0"],
+                "all_sims": sims,
+                "lat": np.linspace(34, 35, 4),
+                "lon": np.linspace(-120, -119, 4),
+            },
+            name="t2max",
+            attrs={"units": "degC"},
+        )
+        wl_params = SimpleNamespace(
+            _variable_descriptions=_load_variable_descriptions(),
+            anom="No",
+            variable="Maximum air temperature at 2m",
+            warming_level_window=5,
+        )
+        visualizer = WarmingLevelVisualize(
+            gwl_snapshots=snapshots,
+            wl_params=wl_params,
+            warming_levels=["1.5", "2.0"],
+        )
+
+        visualizer.compute_stamps()
+
+        assert isinstance(visualizer.gwl_snapshots.data, np.ndarray)
+        assert set(visualizer.main_stamps) == {"1.5", "2.0"}
+        assert set(visualizer.stats_stamps) == {"1.5", "2.0"}
