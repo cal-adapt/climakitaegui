@@ -42,10 +42,13 @@ import climakitae as ck                           # Import the base climakitae p
 import climakitaegui as ckg                       # Import the climakitaegui package
 selections = ckg.Select()                         # Initialize selections object
 selections.show()                                 # Pull up selections GUI to make data settings
-data = selections.retrieve()                      # Retrieve the data from the AWS catalog
+ds = selections.retrieve()                        # Retrieve a lazy xarray.Dataset
+data = ds[next(iter(ds.data_vars))]               # Select the variable as a DataArray
 data = ck.load(data)                              # Read the data into memory
 ckg.view(data)                                    # Generate a basic visualization of the data
 ```
+
+`ck.load()` and `ckg.view()` accept one `xarray.DataArray`, not a Dataset.
 
 Selection notes
 ---------------
