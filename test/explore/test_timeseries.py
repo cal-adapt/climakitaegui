@@ -5,6 +5,7 @@ import datetime as dt
 import dask.array as da
 import numpy as np
 import pandas as pd
+import panel as pn
 import pytest
 import xarray as xr
 
@@ -174,5 +175,33 @@ class TestTimeSeriesTransforms:
         assert not explorer.choices.remove_seasonal_cycle
         explorer.choices.remove_seasonal_cycle = True
         assert explorer.choices.anomaly
+
+
+class TestTimeSeriesPanel:
+    """Test plots for both ClimateData and previously labeled time series."""
+
+    @pytest.mark.parametrize("legacy_dimensions", [False, True])
+    @pytest.mark.parametrize("seasonal_extremes", [False, True])
+    def test_panel_renders_without_assuming_scenario_or_simulation_dimensions(
+        self, legacy_dimensions, seasonal_extremes
+    ):
+        """Render every simulation without requiring legacy scenario labels."""
+        data = _series()
+        if legacy_dimensions:
+            data = data.rename(sim="simulation").expand_dims(
+                scenario=["Historical + SSP 3-7.0"]
+            )
+        explorer = TimeSeries(
+            data,
+            anomaly=False,
+            separate_seasons=True,
+            extremes=["Max"] if seasonal_extremes else [],
+        )
+        panel = explorer.explore()
+
+        assert isinstance(panel, pn.Card)
+        assert panel.get_root() is not None
+        simulation_dim = "simulation" if legacy_dimensions else "sim"
+        assert explorer.output_current().sizes[simulation_dim] == 2
 
 
