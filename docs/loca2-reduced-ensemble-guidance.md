@@ -26,8 +26,13 @@ Cal-Adapt still advises using as many models and members as possible. [1]
 | MIROC6 | r1i1p1f1 |
 
 Source: the official model-selection page and its linked GUP memo. [1, 3]
-The guidance spells one model `EC-Earth`; catalog identifiers must be checked before implementing a preset.
-Do not silently substitute a related model or another member.
+The guidance spells one model `EC-Earth`.
+The Cal-Adapt download tool maps that model to the catalog identifier `EC-Earth3`.
+The GUI uses `EC-Earth3`, not `EC-Earth3-Veg`.
+
+The county preset in the download tool lists CNRM-ESM2-1 in place of MIROC6.
+The GUI follows the GUP memo and the model-selection page, which list MIROC6.
+This difference is not resolved by the sources reviewed here.
 
 The evaluation used SSP3-7.0 and mid-century changes during 2045-2074.
 The historical reference was 1950-2014.
@@ -44,30 +49,35 @@ Local wind changes require a broader evaluation. [1]
 - Custom subsets need a documented method and comparison with the full distribution. [4]
 - Cal-Adapt generally cites 5-10 models as a minimum, with application-specific exceptions. This is not a universal simulation cap. [4]
 
-## GUI recommendation
+## GUI implementation
 
-Do not impose a mandatory numerical cap based on these sources.
-Keep full-ensemble access available.
-Consider an explicitly selected GUP preset, with its published limits beside the control.
-Do not label it "best" or apply it silently to extreme-event calculations.
+The GUI now uses the five GUPs as the default and only LOCA2 projection set.
+The selector offers only the GUP models for LOCA2.
+An empty model selection uses all five GUPs.
+A selected model outside the GUPs raises a `ValueError`.
+The selector shows the published limits below the downscaling method.
 
 Selecting five model names does not select five runs.
-Each GUP specifies a model and a member.
 Several LOCA2 models have multiple members. [1]
-The current GUI adapter exposes `source_id`, but no member selector.
-The released `ClimateData` interface also has no `member_id()` setter.
-These observations come from the installed 1.6.0 interface, not the scientific guidance.
+The released `ClimateData` interface has no `member_id()` setter.
+The GUI therefore filters the `sim` dimension by exact model and member after the lazy retrieval.
+This removes the other members from the Dask graph before calculation.
+The backend still opens the stores of the other members.
 
-A preset must select the exact members before expensive warming calculations.
-Filtering the final warming result cannot establish an equivalent retrieval-cost reduction.
-Public backend support for early member selection must be checked before implementation.
-No preset or automatic limit was implemented during this research.
+A live check on November 17, 2026 used monthly `tasmax` for Sacramento County, 2014-2016, SSP3-7.0.
+It returned five simulations. MPI-ESM1-2-HR used member `r3i1p1f1`.
+
+## Future work
+
+Add an advanced option for more projections or the full LOCA2 ensemble.
+That option must show the runtime cost and keep the GUP limits visible.
+Extreme-event users need it, because rare events require larger ensembles. [1, 4]
 
 ## Evidence limits
 
 The official Cal-Adapt HTML guidance was fetched directly.
 A research agent reviewed the linked memos.
-The list was not verified against the live LOCA2 catalog during this research.
+The GUP members were later checked against the live LOCA2 catalog through the GUI.
 No separate reduced list attributed to Krantz was verified.
 Absence from these sources does not prove that no other relevant publication exists.
 

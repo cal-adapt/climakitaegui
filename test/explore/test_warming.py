@@ -32,6 +32,17 @@ class TestWarmingLevelsCalculation:
                 FakeSelection(), {"WRF": xr.Dataset({"tasmax": ("time", [1.0])})}
             )
 
+    def test_normalization_names_single_dataset_by_selected_activity(self):
+        """Treat one returned Dataset as one activity, not as a mapping of variables."""
+
+        class FakeSelection:
+            """Declare one selected activity."""
+
+            variable_ids_by_activity = {"WRF": "t2max"}
+
+        dataset = xr.Dataset({"t2max": ("time", [1.0])})
+        assert _normalize_warming_datasets(FakeSelection(), dataset) == {"WRF": dataset}
+
     def test_calculate_keeps_named_activities_and_selects_explicit_variables(self):
         """Calculate snapshots for the selected variable in each activity."""
 

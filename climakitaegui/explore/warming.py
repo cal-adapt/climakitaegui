@@ -1,3 +1,6 @@
+from collections.abc import Mapping
+from typing import Any
+
 import holoviews as hv
 import matplotlib.pyplot as plt
 import numpy as np
@@ -5,8 +8,7 @@ import pandas as pd
 import panel as pn
 import param
 import xarray as xr
-from climakitae.core.data_interface import DataInterface
-from climakitae.core.data_load import load
+from climakitae.core.constants import WARMING_LEVELS
 from climakitae.core.paths import (
     HIST_FILE,
     SSP119_FILE,
@@ -16,15 +18,13 @@ from climakitae.core.paths import (
     SSP585_FILE,
 )
 from climakitae.explore.threshold_tools import _get_distr_func, _get_fitted_distr
-from climakitae.explore.warming import WarmingLevelChoose as BaseWarmingLevelChoose
-from climakitae.explore.warming import WarmingLevels as BaseWarmingLevels
 from climakitae.util.colormap import read_ae_colormap
 from climakitae.util.utils import area_average, read_csv_file
 from holoviews import opts
 from scipy.stats import pearson3
 
 from climakitaegui.core.data_interface import (
-    DataParametersWithPanes,
+    ClimateDataSelection,
     _selections_param_to_panel,
 )
 from climakitaegui.core.data_view import compute_vmin_vmax
@@ -32,24 +32,179 @@ from climakitaegui.core.data_view import compute_vmin_vmax
 hv.extension("bokeh")
 
 
-class WarmingLevels(BaseWarmingLevels):
-    def __init__(self, **params):
-        super().__init__(**params)
-        self.wl_params = WarmingLevelChoose()
+_ANOMALY_REFERENCES = {
+    "historical (0.8 degC)": 0.8,
+    "present day (1.5 deg C)": 1.5,
+}
 
-    def choose_data(self):
+
+def _normalize_warming_datasets(selection: Any, results: Any) -> dict[str, xr.Dataset]:
+    """Validate and name the datasets returned for selected activities."""
+    activity_ids = selection.variable_ids_by_activity
+    if not activity_ids:
+        raise ValueError("Select an available variable before retrieving warming data.")
+    # xr.Dataset is also a Mapping (of variables), so test for it first.
+    if isinstance(results, Mapping) and not isinstance(results, xr.Dataset):
+        datasets = dict(results)
+        if set(datasets) != set(activity_ids):
+            raise ValueError(
+                "Retrieved activities do not match the selected activities: "
+                f"expected {sorted(activity_ids)}, got {sorted(datasets)}."
+            )
+    else:
+        if len(activity_ids) != 1:
+            raise ValueError(
+                "A single dataset was returned for multiple selected activities."
+            )
+        datasets = {next(iter(activity_ids)): results}
+    for activity_id, variable_id in activity_ids.items():
+        if variable_id not in datasets[activity_id].data_vars:
+            raise KeyError(
+                f"Retrieved {activity_id} dataset does not contain "
+                f"selected variable {variable_id!r}."
+            )
+    return datasets
+
+
+def _warming_level_windows(
+    data: xr.DataArray,
+    *,
+    warming_levels: list[str],
+    anomaly: bool,
+    reference_level: float,
+) -> tuple[xr.DataArray, xr.DataArray]:
+    """Return warming-level windows and their time-mean snapshots.
+
+    Anomaly windows subtract the mean of the selected reference-level window
+    for each simulation. Missing reference windows remain NaN.
+    """
+    required_dims = {"warming_level", "sim", "time_delta"}
+    if not required_dims.issubset(data.dims):
+        missing_dims = sorted(required_dims - set(data.dims))
+        raise ValueError(
+            "Warming-level data is missing required dimensions: " f"{missing_dims}."
+        )
+    if data.sizes["warming_level"] == 0:
+        raise ValueError("Warming-level data has no warming-level values.")
+
+    available_levels = [float(level) for level in data.warming_level.values]
+    template = data.isel(warming_level=0, drop=True)
+
+    def select_window(level: float) -> xr.DataArray:
+        matching_level = next(
+            (value for value in available_levels if np.isclose(value, level)), None
+        )
+        if matching_level is None:
+            return xr.full_like(template, np.nan, dtype=float)
+        return data.sel(warming_level=matching_level, drop=True)
+
+    reference_mean = None
+    if anomaly:
+        reference_mean = select_window(reference_level).mean("time_delta", skipna=True)
+
+    windows = []
+    snapshots = []
+    for level in warming_levels:
+        window = select_window(float(level))
+        if reference_mean is not None:
+            window, aligned_reference = xr.align(
+                window, reference_mean, join="outer", fill_value=np.nan
+            )
+            window = window - aligned_reference
+        window.attrs = dict(data.attrs)
+        if anomaly:
+            window.attrs["anomaly_reference_warming_level"] = reference_level
+        windows.append(window)
+        snapshots.append(window.mean("time_delta", skipna=True))
+
+    levels = [str(float(level)) for level in warming_levels]
+    windowed_data = xr.concat(windows, dim=xr.IndexVariable("warming_level", levels))
+    snapshot_data = xr.concat(snapshots, dim=xr.IndexVariable("warming_level", levels))
+    windowed_data.name = data.name
+    snapshot_data.name = data.name
+    windowed_data.attrs = dict(windows[0].attrs)
+    snapshot_data.attrs = dict(windows[0].attrs)
+    return windowed_data, snapshot_data
+
+
+class WarmingLevels:
+    """Retrieve and display ClimateData warming-level results."""
+
+    def __init__(self, wl_params: Any = None) -> None:
+        """Create a warming explorer with an optional configured selector."""
+        self.wl_params = wl_params if wl_params is not None else WarmingLevelChoose()
+        self.warming_levels = self.wl_params.warming_levels
+        self.catalog_data = None
+        self.sliced_data = None
+        self.gwl_snapshots = None
+        self.sliced_data_by_activity = {}
+        self.gwl_snapshots_by_activity = {}
+
+    def choose_data(self) -> pn.Card:
+        """Return the warming-level selection panel."""
         return warming_levels_select(self.wl_params)
 
-    def visualize(self):
-        print("Loading in GWL snapshots...")
-        self.gwl_snapshots = load(self.gwl_snapshots, progress_bar=True)
-        self.wl_viz = WarmingLevelVisualize(
-            gwl_snapshots=self.gwl_snapshots,
-            wl_params=self.wl_params,
-            warming_levels=self.wl_params.warming_levels,
+    def calculate(self) -> xr.DataArray | dict[str, xr.DataArray]:
+        """Retrieve data and calculate per-activity warming-level snapshots."""
+        if (
+            "LOCA2" in self.wl_params.variable_ids_by_activity
+            and not self.wl_params.loca2_runtime_acknowledged
+        ):
+            raise ValueError(
+                "LOCA2 warming calculations can take a long time. "
+                "Confirm the runtime warning in choose_data(), or set "
+                "wl_params.loca2_runtime_acknowledged = True, before calculate()."
+            )
+        results = self.wl_params.retrieve()
+        datasets = _normalize_warming_datasets(self.wl_params, results)
+        self.catalog_data = (
+            datasets if len(datasets) > 1 else next(iter(datasets.values()))
         )
-        self.wl_viz.compute_stamps()
-        return warming_levels_visualize(self.wl_viz)
+        self.warming_levels = self.wl_params.warming_levels
+        self.sliced_data_by_activity = {}
+        self.gwl_snapshots_by_activity = {}
+        for activity_id, variable_id in self.wl_params.variable_ids_by_activity.items():
+            variable = datasets[activity_id][variable_id]
+            windows, snapshots = _warming_level_windows(
+                variable,
+                warming_levels=self.warming_levels,
+                anomaly=self.wl_params.anom == "Yes",
+                reference_level=self.wl_params.anomaly_reference_level,
+            )
+            windows = windows.rename({"sim": "all_sims"})
+            self.sliced_data_by_activity[activity_id] = {
+                level: windows.sel(warming_level=[level])
+                for level in self.warming_levels
+            }
+            self.gwl_snapshots_by_activity[activity_id] = snapshots.rename(
+                {"sim": "all_sims"}
+            )
+        if len(self.gwl_snapshots_by_activity) == 1:
+            activity_id = next(iter(self.gwl_snapshots_by_activity))
+            self.sliced_data = self.sliced_data_by_activity[activity_id]
+            self.gwl_snapshots = self.gwl_snapshots_by_activity[activity_id]
+        else:
+            self.sliced_data = self.sliced_data_by_activity
+            self.gwl_snapshots = self.gwl_snapshots_by_activity
+        return self.gwl_snapshots
+
+    def visualize(self) -> pn.viewable.Viewable:
+        """Build the IPCC context plot and warming-level maps."""
+        if self.gwl_snapshots is None:
+            raise RuntimeError("Run calculate() before visualize().")
+        self.wl_viz_by_activity = {
+            activity_id: WarmingLevelVisualize(
+                gwl_snapshots=snapshots,
+                wl_params=self.wl_params,
+                warming_levels=self.wl_params.warming_levels,
+            )
+            for activity_id, snapshots in self.gwl_snapshots_by_activity.items()
+        }
+        views = []
+        for activity_id, visualizer in self.wl_viz_by_activity.items():
+            visualizer.compute_stamps()
+            views.append((activity_id, warming_levels_visualize(visualizer)))
+        return views[0][1] if len(views) == 1 else pn.Tabs(*views)
 
 
 def _get_cmap(variable: str, variable_descriptions: pd.DataFrame, vmin: float) -> list:
@@ -146,9 +301,69 @@ def _check_single_spatial_dims(da: xr.DataArray):
     return False
 
 
-class WarmingLevelChoose(BaseWarmingLevelChoose, DataParametersWithPanes):
+class WarmingLevelChoose(ClimateDataSelection):
+    """Configure ClimateData retrieval for the warming-level explorer."""
+
+    anom = param.Selector(
+        default="Yes",
+        objects=["Yes", "No"],
+        doc="Return anomalies from a selected warming-level reference?",
+    )
+    anom_reference = param.Selector(
+        default="historical (0.8 degC)",
+        objects=list(_ANOMALY_REFERENCES),
+        label="Anomaly reference",
+    )
+    warming_level = param.ListSelector(
+        default=list(WARMING_LEVELS), objects=list(WARMING_LEVELS)
+    )
+    loca2_runtime_acknowledged = param.Boolean(
+        default=False,
+        label="I understand that LOCA2 warming calculations can take a long time.",
+    )
+
     def __init__(self, **params):
-        super().__init__(**params)
+        """Create a warming selection with legacy-equivalent defaults."""
+        defaults = {
+            "approach": "Warming Level",
+            "downscaling_method": "Dynamical",
+            "scenario_historical": ["Historical Climate"],
+            "scenario_ssp": ["SSP 2-4.5", "SSP 3-7.0", "SSP 5-8.5"],
+            "area_average": "No",
+            "resolution": "45 km",
+            "time_slice": (1980, 2100),
+            "timescale": "monthly",
+            "area_subset": "states",
+            "cached_area": ["California"],
+            "variable": "Air Temperature at 2m",
+            "warming_level": list(WARMING_LEVELS),
+        }
+        defaults.update(params)
+        super().__init__(**defaults)
+
+    @property
+    def warming_levels(self) -> list[str]:
+        """Return target levels, excluding only the selected reference level."""
+        reference = self.anomaly_reference_level
+        return [
+            str(float(level))
+            for level in WARMING_LEVELS
+            if self.anom != "Yes" or not np.isclose(level, reference)
+        ]
+
+    @property
+    def anomaly_reference_level(self) -> float:
+        """Return the numeric value for the selected anomaly reference."""
+        return _ANOMALY_REFERENCES[self.anom_reference]
+
+    def _selection_dict(self) -> dict:
+        """Include all requested target and reference levels in the query."""
+        selection = super()._selection_dict()
+        query_levels = [float(level) for level in self.warming_levels]
+        if self.anom == "Yes":
+            query_levels.append(self.anomaly_reference_level)
+        selection["warming_level"] = sorted(set(query_levels))
+        return selection
 
 
 def _select_one_gwl(one_gwl, snapshots):
@@ -186,6 +401,15 @@ def _check_single_spatial_dims(da: xr.DataArray) -> bool:
     return False
 
 
+def _unavailable_simulations(data: xr.DataArray) -> list[str]:
+    """Return simulations with no valid values in a warming-level snapshot."""
+    return [
+        str(simulation)
+        for simulation in data.simulation.values
+        if data.sel(simulation=simulation).isnull().all().item()
+    ]
+
+
 def warming_levels_select(self) -> pn.Card:
     """An initial pared-down version of the Select panel, with fewer options exposed,
     to help the user select a variable and location for further warming level steps.
@@ -218,15 +442,18 @@ def warming_levels_select(self) -> pn.Card:
     gwl_specific = pn.Row(
         pn.Column(
             pn.widgets.StaticText(
-                value=self.param.window.doc,
+                value=self.param.warming_level_window.doc,
                 name="",
             ),
-            pn.widgets.IntSlider.from_param(self.param.window, name=""),
+            pn.widgets.IntSlider.from_param(self.param.warming_level_window, name=""),
             width=250,
         ),
         pn.Column(
             pn.widgets.StaticText(value=self.param.anom.doc, name=""),
             pn.widgets.RadioBoxGroup.from_param(self.param.anom, name="", inline=True),
+            pn.widgets.Select.from_param(
+                self.param.anom_reference, name="Anomaly reference", width=220
+            ),
             width=220,
         ),
     )
@@ -248,6 +475,20 @@ def warming_levels_select(self) -> pn.Card:
         ),
         most_things,
         gwl_specific,
+        pn.pane.Alert(
+            "LOCA2 (Statistical) warming calculations can take much longer than "
+            "three minutes. Larger areas and more simulations increase the runtime. "
+            "Confirm below before calculating LOCA2 results.",
+            alert_type="warning",
+            width=570,
+        ),
+        pn.widgets.Checkbox.from_param(self.param.loca2_runtime_acknowledged),
+        pn.pane.Markdown(
+            "All warming levels are relative to 1850–1900. Anomalies compare the "
+            "target window with the selected reference level. This replaces the "
+            "legacy 1981–2010 anomaly baseline.",
+            width=570,
+        ),
     )
 
     return pn.Card(
@@ -318,14 +559,10 @@ class WarmingLevelVisualize(param.Parameterized):
         self.gwl_snapshots = gwl_snapshots
         self.wl_params = wl_params
         self.warming_levels = warming_levels
-        some_dims = self.gwl_snapshots.dims  # different names depending on WRF/LOCA
-        some_dims = list(some_dims)
-        some_dims.remove("warming_level")
-        self.mins = self.gwl_snapshots.min(some_dims).compute()
-        self.maxs = self.gwl_snapshots.max(some_dims).compute()
-
-        # Need the DataInterface class to get the variable descriptions table
-        self.variable_descriptions = DataInterface().variable_descriptions
+        levels = [float(level) for level in warming_levels]
+        self.param.warmlevel.objects = levels
+        self.warmlevel = 1.5 if 1.5 in levels else levels[0]
+        self.variable_descriptions = pd.DataFrame(wl_params._variable_descriptions)
 
     def compute_stamps(self):
         self.main_stamps = GCM_PostageStamps_MAIN_compute(self)
@@ -535,11 +772,21 @@ def GCM_PostageStamps_MAIN_compute(wl_viz: WarmingLevelVisualize) -> dict:
         data_to_plot = wl_viz.gwl_snapshots.sel(warming_level=warmlevel).rename(
             {"all_sims": "simulation"}
         )
+        unavailable = _unavailable_simulations(data_to_plot)
 
-        # If allllll the simulations don't reach the warming level, print a message
-        if data_to_plot.isnull().all().item():
+        if not data_to_plot.sizes["simulation"] or len(unavailable) == len(
+            data_to_plot.simulation
+        ):
+            window_description = (
+                "target or reference window"
+                if wl_viz.wl_params.anom == "Yes"
+                else "target window"
+            )
             warm_level_dict[warmlevel] = pn.widgets.StaticText(
-                value=("<b>No simulations reach this warming level</b>"),
+                value=(
+                    f"<b>No simulations have a valid {window_description}.</b>"
+                    "<br>Unavailable: " + ", ".join(unavailable)
+                ),
                 width=300,
                 style={
                     "border": "1.2px red solid",
@@ -550,13 +797,7 @@ def GCM_PostageStamps_MAIN_compute(wl_viz: WarmingLevelVisualize) -> dict:
             )
             continue
 
-        # If some of the simulations reach the warming level, but not ALL, remove that simulation
-        # This is so an empty plot isn't generated
-        for sim in data_to_plot.simulation.values:
-            if data_to_plot.sel(simulation=sim).isnull().all().item() == True:
-                data_to_plot = data_to_plot.where(
-                    data_to_plot["simulation"] != sim, drop=True
-                )
+        data_to_plot = data_to_plot.dropna("simulation", how="all")
 
         # Get min and max to use for colorbar
         vmin, vmax, sopt = compute_vmin_vmax(data_to_plot.min(), data_to_plot.max())
@@ -655,7 +896,7 @@ def GCM_PostageStamps_MAIN_compute(wl_viz: WarmingLevelVisualize) -> dict:
                 wl_plots = pn.Row(wl_plots + shared_colorbar)
 
             # Add to dictionary
-            warm_level_dict[warmlevel] = wl_plots
+            plot = wl_plots
 
         # If there are more than 4 simulations, make a dropdown
         else:
@@ -688,7 +929,16 @@ def GCM_PostageStamps_MAIN_compute(wl_viz: WarmingLevelVisualize) -> dict:
                 )
 
             # Add to dictionary
-            warm_level_dict[warmlevel] = pn.Row(wl_plot)
+            plot = pn.Row(wl_plot)
+
+        if unavailable:
+            plot = pn.Column(
+                pn.pane.Markdown(
+                    "**Unavailable simulations:** " + ", ".join(unavailable)
+                ),
+                plot,
+            )
+        warm_level_dict[warmlevel] = plot
 
     return warm_level_dict
 
@@ -714,20 +964,7 @@ def GCM_PostageStamps_STATS_compute(wl_viz: WarmingLevelVisualize) -> dict:
 
             # compute stats
             def get_name(simulation, my_func_name):
-                method, GCM, run, scenario = simulation.split("_")
-                return (
-                    my_func_name
-                    + ": \n"
-                    + method
-                    + " "
-                    + GCM
-                    + " "
-                    + run
-                    + "\n"
-                    + scenario.split("+")[1][
-                        1:
-                    ]  # The [1:] removes the first value, which is a space
-                )
+                return f"{my_func_name}: {simulation}"
 
             def arg_median(data):
                 """
@@ -842,7 +1079,7 @@ def GCM_PostageStamps_STATS_compute(wl_viz: WarmingLevelVisualize) -> dict:
         else:
             # Pass in a dummy visualization for now to stay consistent with viz data structures
             warm_level_dict[warmlevel] = pn.widgets.StaticText(
-                value=("<b>No simulations reach this warming level</b>"),
+                value=("<b>No simulations have valid data for this warming level.</b>"),
                 width=300,
                 style={
                     "border": "1.2px red solid",
@@ -898,8 +1135,8 @@ def warming_levels_visualize(wl_viz: WarmingLevelVisualize) -> pn.Column:
             value=(
                 "Panels show the 30-year average centered on the year that each "
                 "GCM run (each panel) reaches the specified warming level. "
-                "If you selected 'Yes' to return an anomaly, you will see the difference "
-                "from average over the 1981-2010 historical reference period."
+                "If you selected 'Yes' for anomalies, maps show the target-window mean "
+                "minus the selected reference-window mean. "
                 "An empty plot indicates the warming level was never reached for that simulation."
             ),
             width=800,

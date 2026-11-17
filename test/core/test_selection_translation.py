@@ -5,10 +5,15 @@ from unittest.mock import patch
 import dask.array as da
 import geopandas as gpd
 import param
+import pytest
 import xarray as xr
 from shapely.geometry import Point, box
 
-from climakitaegui.core.data_interface import ClimateDataSelection, _build_queries
+from climakitaegui.core.data_interface import (
+    ClimateDataSelection,
+    _build_queries,
+    _select_general_use_projections,
+)
 
 
 class _FakeSelectionSession:
@@ -151,74 +156,49 @@ class TestSelectionTranslation:
         assert sessions["WRF"].selection["institution_id"] == "UCLA"
         assert "data_interface" not in sessions["WRF"].selection
 
-    def test_selector_keeps_mixed_activity_variables_and_models_separate(self):
-        """Build independent WRF and LOCA2 queries from one selector."""
-        sessions = {}
-        descriptions = [
-            _variable_description(
-                "t2max", "Dynamical", timescale="daily", display_name="Max Temperature"
-            ),
-            _variable_description(
-                "tasmax",
-                "Statistical",
-                timescale="daily",
-                display_name="Max Temperature",
-            ),
+    def test_selector_rejects_combined_wrf_and_loca2_method(self):
+        """Do not allow one selection to request both WRF and LOCA2 data."""
+        selection = ClimateDataSelection(
+            session_factory=lambda activity: _FakeSelectionSession(activity),
+            option_factory=_FakeOptionFactory(),
+            data_catalog=_FakeDataCatalog(),
+            variable_descriptions=[_variable_description("t2", "Dynamical")],
+        )
+
+        assert selection.param.downscaling_method.objects == [
+            "Dynamical",
+            "Statistical",
         ]
+        with pytest.raises(ValueError):
+            selection.downscaling_method = "Dynamical+Statistical"
+        with pytest.raises(ValueError, match="Unsupported downscaling method"):
+            _build_queries(
+                {"downscaling_method": "Dynamical+Statistical"},
+                variable_ids={"WRF": "t2", "LOCA2": "tas"},
+            )
+
+    def test_selector_hides_wrf_models_without_bias_adjustment(self):
+        """Offer only bias-adjusted WRF models and the ERA5 reanalysis."""
+
+        class ModelSession(_FakeSelectionSession):
+            """Return adjusted, unadjusted, and reanalysis WRF sources."""
+
+            def options(self, field):
+                if field == "source_id":
+                    return ["CESM2", "EC-Earth3", "ERA5", "FGOALS-g3"]
+                return super().options(field)
+
         selection = ClimateDataSelection(
-            session_factory=lambda activity: sessions.setdefault(
-                activity, _FakeSelectionSession(activity)
-            ),
+            session_factory=ModelSession,
             option_factory=_FakeOptionFactory(),
             data_catalog=_FakeDataCatalog(),
-            variable_descriptions=descriptions,
+            variable_descriptions=[_variable_description("t2", "Dynamical")],
         )
 
-        selection.downscaling_method = "Dynamical+Statistical"
-        selection.variable = "Max Temperature"
-        selection.simulation = ["wrf-model", "loca-model"]
-
-        assert sessions["WRF"].selection["variable_id"] == "t2max"
-        assert sessions["LOCA2"].selection["variable_id"] == "tasmax"
-        assert sessions["WRF"].selection["source_id"] == ["wrf-model"]
-        assert sessions["LOCA2"].selection["source_id"] == ["loca-model"]
-        assert sessions["WRF"].selection["institution_id"] == "UCLA"
-        assert "institution_id" not in sessions["LOCA2"].selection
-
-    def test_retrieve_returns_named_lazy_results_for_mixed_activities(self):
-        """Return separate lazy datasets for mixed WRF and LOCA2 selections."""
-        sessions = {}
-        selection = ClimateDataSelection(
-            session_factory=lambda activity: sessions.setdefault(
-                activity, _FakeSelectionSession(activity)
-            ),
-            option_factory=_FakeOptionFactory(),
-            data_catalog=_FakeDataCatalog(),
-            variable_descriptions=[
-                _variable_description(
-                    "t2max",
-                    "Dynamical",
-                    timescale="daily",
-                    display_name="Max Temperature",
-                ),
-                _variable_description(
-                    "tasmax",
-                    "Statistical",
-                    timescale="daily",
-                    display_name="Max Temperature",
-                ),
-            ],
-        )
-        selection.downscaling_method = "Dynamical+Statistical"
-        selection.variable = "Max Temperature"
-
-        results = selection.retrieve()
-
-        assert set(results) == {"WRF", "LOCA2"}
-        assert list(results["WRF"].data_vars) == ["t2max"]
-        assert list(results["LOCA2"].data_vars) == ["tasmax"]
-        assert isinstance(results["WRF"]["t2max"].data, da.Array)
-        assert isinstance(results["LOCA2"]["tasmax"].data, da.Array)
+        assert selection.param.simulation.objects == ["EC-Earth3", "ERA5"]
+        selection.simulation = ["CESM2", "EC-Earth3"]
+        assert selection.simulation == ["EC-Earth3"]
+        assert "CESM2" in selection._data_warning
 
     def test_retrieve_applies_area_average_to_gridded_results(self):
         """Apply the existing area-average helper after data retrieval."""
@@ -238,10 +218,10 @@ class TestSelectionTranslation:
         assert list(result.data_vars) == ["t2"]
         area_average.assert_called_once_with(result)
 
-    def test_build_queries_keeps_mixed_activities_and_user_processors_separate(self):
-        """Build one query for each activity and preserve selection transforms."""
+    def test_build_queries_maps_loca2_selection_and_user_processors(self):
+        """Build one LOCA2 query and preserve selection transforms."""
         selection = {
-            "downscaling_method": "Dynamical+Statistical",
+            "downscaling_method": "Statistical",
             "data_type": "Gridded",
             "approach": "Time",
             "timescale": "daily",
@@ -259,25 +239,85 @@ class TestSelectionTranslation:
 
         queries = _build_queries(
             selection,
-            variable_ids={"WRF": "t2max", "LOCA2": "tasmax"},
+            variable_ids={"LOCA2": "tasmax"},
         )
 
-        assert set(queries) == {"WRF", "LOCA2"}
-        assert queries["WRF"]["institution_id"] == "UCLA"
-        assert "institution_id" not in queries["LOCA2"]
-        for activity, variable_id in (("WRF", "t2max"), ("LOCA2", "tasmax")):
-            query = queries[activity]
-            assert query["catalog"] == "cadcat"
-            assert query["activity_id"] == activity
-            assert query["variable_id"] == variable_id
-            assert query["table_id"] == "day"
-            assert query["grid_label"] == "d03"
-            assert query["experiment_id"] == ["historical", "ssp245"]
-            assert query["processes"] == {
-                "clip": ["Alameda County"],
-                "time_slice": (2030, 2040),
-                "convert_units": "degC",
-            }
+        assert set(queries) == {"LOCA2"}
+        query = queries["LOCA2"]
+        assert "institution_id" not in query
+        assert query["catalog"] == "cadcat"
+        assert query["activity_id"] == "LOCA2"
+        assert query["variable_id"] == "tasmax"
+        assert query["table_id"] == "day"
+        assert query["grid_label"] == "d03"
+        assert query["experiment_id"] == ["historical", "ssp245"]
+        assert query["processes"] == {
+            "clip": ["Alameda County"],
+            "time_slice": (2030, 2040),
+            "convert_units": "degC",
+        }
+
+    def test_build_queries_defaults_loca2_to_general_use_projections(self):
+        """Request only GUP models when no LOCA2 model is selected."""
+        selection = {
+            "downscaling_method": "Statistical",
+            "approach": "Time",
+            "scenario_historical": ["Historical Climate"],
+            "simulation": [],
+        }
+
+        query = _build_queries(selection, variable_ids={"LOCA2": "tasmax"})["LOCA2"]
+
+        assert query["source_id"] == [
+            "ACCESS-CM2",
+            "EC-Earth3",
+            "FGOALS-g3",
+            "MIROC6",
+            "MPI-ESM1-2-HR",
+        ]
+        with pytest.raises(ValueError, match="General Use Projections"):
+            _build_queries(
+                {**selection, "simulation": ["CESM2-LENS"]},
+                variable_ids={"LOCA2": "tasmax"},
+            )
+
+    def test_select_general_use_projections_keeps_exact_members(self):
+        """Keep GUP model and member pairs in both backend label formats."""
+        labels = [
+            "loca2_ucsd_mpi-esm1-2-hr_ssp370_r3i1p1f1",
+            "loca2_ucsd_mpi-esm1-2-hr_ssp370_r1i1p1f1",
+            "LOCA2_UCSD_EC-Earth3_ssp245_mon_d03_r1i1p1f1",
+            "LOCA2_UCSD_EC-Earth3-Veg_ssp245_mon_d03_r1i1p1f1",
+            "LOCA2_UCSD_ACCESS-CM2_ssp245_mon_d03_r2i1p1f1",
+        ]
+        dataset = xr.Dataset(
+            {"tasmax": ("sim", da.zeros(len(labels)))}, coords={"sim": labels}
+        )
+
+        result = _select_general_use_projections(dataset)
+
+        assert list(result.sim.values) == [labels[0], labels[2]]
+        with pytest.raises(ValueError, match="no General Use Projection"):
+            _select_general_use_projections(dataset.isel(sim=[1, 3, 4]))
+
+    def test_build_queries_skips_conversion_to_native_units(self):
+        """Avoid the backend same-unit precipitation conversion failure."""
+        selection = {
+            "downscaling_method": "Statistical",
+            "data_type": "Gridded",
+            "approach": "Time",
+            "timescale": "monthly",
+            "resolution": "3 km",
+            "scenario_historical": ["Historical Climate"],
+            "scenario_ssp": [],
+            "area_subset": "none",
+            "units": "kg m-2 s-1",
+            "native_units": "kg m-2 s-1",
+        }
+
+        query = _build_queries(selection, variable_ids={"LOCA2": "pr"})["LOCA2"]
+
+        assert "convert_units" not in query.get("processes", {})
 
     def test_build_queries_maps_station_and_warming_level_modes(self):
         """Map station correction and warming-level selections to processors."""

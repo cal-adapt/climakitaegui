@@ -263,6 +263,7 @@ class TestSelectionsParamToPanel:
             downscaling_method = param.String(default="Dynamical")
             scenario_historical = param.List(default=["Historical Climate"])
             _station_data_info = param.String()
+            _projection_info = param.String()
             scenario_ssp = param.List(default=["SSP2-4.5"])
             resolution = param.String(default="45 km")
             approach = param.String(default="Time")
@@ -373,6 +374,7 @@ class TestDisplaySelect:
             "data_type_text": MagicMock(),
             "data_warning": MagicMock(),
             "downscaling_method": MagicMock(),
+            "projection_info": MagicMock(),
             "historical_selection": MagicMock(),
             "latitude": MagicMock(),
             "longitude": MagicMock(),

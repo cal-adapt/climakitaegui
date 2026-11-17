@@ -25,7 +25,7 @@ def thresholds(option=1):
 
 
 def __getattr__(name: str):
-    """Load legacy warming exports only when a caller requests them."""
+    """Load the warming explorer only when a caller requests it."""
     if name == "WarmingLevels":
         from climakitaegui.explore.warming import WarmingLevels
 

@@ -2,26 +2,41 @@ import csv
 from importlib.resources import files
 from typing import Any, Callable, Mapping
 
+import cartopy.crs as ccrs
+import cartopy.feature as cfeature
+import geopandas as gpd
+import matplotlib.ticker as ticker
 import panel as pn
 import param
-import geopandas as gpd
+from climakitae.core.constants import NON_WRF_BA_MODELS, WARMING_LEVELS
 from geopandas import GeoDataFrame
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
-import matplotlib.ticker as ticker
-import cartopy.feature as cfeature
-from shapely.geometry import box, Polygon
+from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
-import cartopy.crs as ccrs
 
-from climakitae.core.constants import WARMING_LEVELS
 from climakitaegui.core.climate_data import ClimateDataSession
 
 _ACTIVITIES_BY_METHOD = {
     "Dynamical": ("WRF",),
     "Statistical": ("LOCA2",),
-    "Dynamical+Statistical": ("WRF", "LOCA2"),
 }
+# Short source IDs, such as "CESM2", for WRF models without a-priori bias adjustment.
+_UNADJUSTED_WRF_SOURCES = frozenset(model.split("_")[1] for model in NON_WRF_BA_MODELS)
+# Cal-Adapt General Use Projections (GUPs). The guidance names "EC-Earth";
+# the Cal-Adapt download tool maps it to the catalog source "EC-Earth3".
+_LOCA2_GENERAL_USE_PROJECTIONS = {
+    "ACCESS-CM2": "r1i1p1f1",
+    "EC-Earth3": "r1i1p1f1",
+    "FGOALS-g3": "r1i1p1f1",
+    "MIROC6": "r1i1p1f1",
+    "MPI-ESM1-2-HR": "r3i1p1f1",
+}
+_GENERAL_USE_PROJECTIONS_INFO = (
+    "LOCA2 uses the five Cal-Adapt General Use Projections (GUPs), one member "
+    "per model. GUPs are a minimum starting set. They may not capture the full "
+    "range of extremes."
+)
 _TABLE_IDS_BY_TIMESCALE = {"hourly": "1hr", "daily": "day", "monthly": "mon"}
 _GRID_LABELS_BY_RESOLUTION = {"45 km": "d01", "9 km": "d02", "3 km": "d03"}
 _EXPERIMENT_IDS_BY_SCENARIO = {
@@ -116,6 +131,22 @@ def _build_queries(
                     for source in selected_sources
                     if source in source_options.get(activity_id, [])
                 ]
+        if activity_id == "LOCA2":
+            invalid_sources = set(selected_sources) - set(
+                _LOCA2_GENERAL_USE_PROJECTIONS
+            )
+            if invalid_sources:
+                raise ValueError(
+                    "LOCA2 is limited to the General Use Projections. "
+                    f"Unsupported models: {sorted(invalid_sources)}"
+                )
+            if not selected_sources:
+                selected_sources = sorted(
+                    source
+                    for source in _LOCA2_GENERAL_USE_PROJECTIONS
+                    if source_options is None
+                    or source in source_options.get(activity_id, [])
+                )
         if selected_sources:
             query["source_id"] = selected_sources
 
@@ -169,7 +200,8 @@ def _build_queries(
             processes["clip"] = list(boundaries)
 
         units = selections.get("units")
-        if units:
+        # climakitae 1.6.0 fails on same-unit precipitation flux conversions.
+        if units and units != selections.get("native_units"):
             processes["convert_units"] = units
 
         if selections.get("data_type") == "Stations":
@@ -191,6 +223,41 @@ def _build_queries(
         queries[activity_id] = query
 
     return queries
+
+
+def _select_general_use_projections(dataset: Any) -> Any:
+    """Keep only the exact LOCA2 model and member pairs of the GUPs.
+
+    Parameters
+    ----------
+    dataset : xarray.Dataset
+        Lazy LOCA2 result with a ``sim`` dimension. Labels end with the member
+        and have the model as the third underscore-separated part.
+
+    Returns
+    -------
+    xarray.Dataset
+        Lazy result restricted to General Use Projection simulations.
+
+    Raises
+    ------
+    ValueError
+        If the result has no ``sim`` dimension or no GUP simulation.
+    """
+    if "sim" not in dataset.dims:
+        raise ValueError("LOCA2 results must have a 'sim' dimension.")
+    projections = {
+        (source.lower(), member.lower())
+        for source, member in _LOCA2_GENERAL_USE_PROJECTIONS.items()
+    }
+    selected = []
+    for label in dataset["sim"].values:
+        parts = str(label).lower().split("_")
+        if len(parts) >= 4 and (parts[2], parts[-1]) in projections:
+            selected.append(label)
+    if not selected:
+        raise ValueError("ClimateData returned no General Use Projection data.")
+    return dataset.sel(sim=selected)
 
 
 def _add_res_to_ax(
@@ -506,7 +573,7 @@ class ClimateDataSelection(param.Parameterized):
     area_average = param.Selector(default="No", objects=["Yes", "No"])
     downscaling_method = param.Selector(
         default="Dynamical",
-        objects=["Dynamical", "Statistical", "Dynamical+Statistical"],
+        objects=["Dynamical", "Statistical"],
     )
     data_type = param.Selector(default="Gridded", objects=["Gridded", "Stations"])
     stations = param.ListSelector(default=[], objects=[])
@@ -523,10 +590,10 @@ class ClimateDataSelection(param.Parameterized):
     warming_level_window = param.Integer(default=15, bounds=(5, 25))
     warming_level_months = param.List(default=list(range(1, 13)))
     _data_warning = param.String(default="")
+    _projection_info = param.String(default="")
 
     historical_climate_range_wrf = (1980, 2015)
     historical_climate_range_loca = (1950, 2015)
-    historical_climate_range_wrf_and_loca = (1981, 2015)
     historical_reconstruction_range = (1950, 2022)
     ssp_range = (2015, 2100)
     _info_about_station_data = (
@@ -728,6 +795,7 @@ class ClimateDataSelection(param.Parameterized):
                     raise ValueError(
                         "The selected variable has different native units across activities."
                     )
+                self._native_units = first_row["unit"]
                 self.extended_description = first_row["extended_description"]
                 from climakitae.util.unit_conversions import (
                     get_unit_conversion_options,
@@ -757,9 +825,23 @@ class ClimateDataSelection(param.Parameterized):
             self._refresh_scenario_options(initial=initial)
             for activity_id in activities:
                 session = self._activity_sessions[activity_id]
-                self._source_options_by_activity[activity_id] = session.options(
-                    "source_id"
-                )
+                source_options = session.options("source_id")
+                if activity_id == "WRF":
+                    source_options = [
+                        source
+                        for source in source_options
+                        if source not in _UNADJUSTED_WRF_SOURCES
+                    ]
+                elif activity_id == "LOCA2":
+                    source_options = [
+                        source
+                        for source in source_options
+                        if source in _LOCA2_GENERAL_USE_PROJECTIONS
+                    ]
+                self._source_options_by_activity[activity_id] = source_options
+            self._projection_info = (
+                _GENERAL_USE_PROJECTIONS_INFO if "LOCA2" in activities else ""
+            )
             model_options = sorted(
                 set().union(*map(set, self._source_options_by_activity.values()))
             )
@@ -810,18 +892,9 @@ class ClimateDataSelection(param.Parameterized):
             if self.resolution == "45 km":
                 self.resolution = "3 km"
         else:
-            self.param.downscaling_method.objects = [
-                "Dynamical",
-                "Statistical",
-                "Dynamical+Statistical",
-            ]
+            self.param.downscaling_method.objects = ["Dynamical", "Statistical"]
             self.param.approach.objects = ["Time", "Warming Level"]
-            if self.downscaling_method == "Dynamical+Statistical":
-                self.param.timescale.objects = ["daily"]
-                self.param.resolution.objects = ["3 km"]
-                self.timescale = "daily"
-                self.resolution = "3 km"
-            elif self.downscaling_method == "Statistical":
+            if self.downscaling_method == "Statistical":
                 self.param.timescale.objects = ["daily", "monthly"]
                 self.param.resolution.objects = ["3 km"]
                 self.timescale = (
@@ -951,10 +1024,12 @@ class ClimateDataSelection(param.Parameterized):
             "latitude": self.latitude,
             "longitude": self.longitude,
             "units": self.units,
+            "native_units": getattr(self, "_native_units", None),
             "stations": list(self.stations),
             "simulation": list(self.simulation),
             "warming_level": list(self.warming_level),
             "warming_level_window": self.warming_level_window,
+            "warming_level_months": list(self.warming_level_months),
         }
 
     def _sync_session_queries(self) -> dict[str, dict[str, Any]]:
@@ -994,6 +1069,10 @@ class ClimateDataSelection(param.Parameterized):
             activity_id: self._activity_sessions[activity_id].retrieve()
             for activity_id in queries
         }
+        results = {
+            activity_id: self._restrict_projections(activity_id, dataset)
+            for activity_id, dataset in results.items()
+        }
         if self.area_average == "Yes" and self.data_type == "Gridded":
             from climakitae.util.utils import area_average
 
@@ -1028,11 +1107,20 @@ class ClimateDataSelection(param.Parameterized):
             if activity_id in self._activity_sessions
         }
 
+    @staticmethod
+    def _restrict_projections(activity_id: str, dataset: Any) -> Any:
+        """Apply the default LOCA2 projection set to one activity result."""
+        if activity_id == "LOCA2":
+            return _select_general_use_projections(dataset)
+        return dataset
+
     @property
     def results(self) -> dict[str, Any]:
         """Return available per-activity results, including stale results."""
         return {
-            activity_id: self._activity_sessions[activity_id].result
+            activity_id: self._restrict_projections(
+                activity_id, self._activity_sessions[activity_id].result
+            )
             for activity_id in self._selected_activity_ids()
             if activity_id in self._activity_sessions
             and self._activity_sessions[activity_id].result is not None
@@ -1076,7 +1164,6 @@ class ClimateDataSelection(param.Parameterized):
             lower, upper = {
                 "Dynamical": self.historical_climate_range_wrf,
                 "Statistical": self.historical_climate_range_loca,
-                "Dynamical+Statistical": self.historical_climate_range_wrf_and_loca,
             }[self.downscaling_method]
         if self.time_slice[0] < lower or self.time_slice[1] > upper:
             self._data_warning = f"The selected time range is outside the available years {lower}-{upper}."
@@ -1113,13 +1200,9 @@ class ClimateDataSelection(param.Parameterized):
                     historical_climate_range = self.historical_climate_range_wrf
                 case "Statistical":
                     historical_climate_range = self.historical_climate_range_loca
-                case "Dynamical+Statistical":
-                    historical_climate_range = (
-                        self.historical_climate_range_wrf_and_loca
-                    )
                 case _:
                     raise ValueError(
-                        'downscaling_method needs to be "Dynamical", "Statistical", or "Dynamical+Statistical"'
+                        'downscaling_method needs to be "Dynamical" or "Statistical"'
                     )
             historical_central_year = sum(historical_climate_range) / 2
             historical_x_width = historical_central_year - historical_climate_range[0]
@@ -1239,9 +1322,6 @@ class ClimateDataSelection(param.Parameterized):
         )
 
 
-DataParametersWithPanes = ClimateDataSelection
-
-
 class Select(ClimateDataSelection):
     """Class for storing and displaying data retrieval parameters interactively.
     ClimateDataSelection can be used instead if you do not need to show
@@ -1290,6 +1370,9 @@ def _selections_param_to_panel(self) -> dict:
     downscaling_method_text = pn.widgets.StaticText(value="", name="Downscaling Method")
     downscaling_method = pn.widgets.RadioBoxGroup.from_param(
         self.param.downscaling_method, inline=False
+    )
+    projection_info = pn.widgets.StaticText.from_param(
+        self.param._projection_info, name=""
     )
     historical_selection_text = pn.widgets.StaticText(
         value="<br>Estimates of recent historical climatic conditions",
@@ -1362,6 +1445,7 @@ def _selections_param_to_panel(self) -> dict:
         "data_type_text": data_type_text,
         "data_warning": data_warning,
         "downscaling_method": downscaling_method,
+        "projection_info": projection_info,
         "historical_selection": historical_selection,
         "latitude": self.param.latitude,
         "longitude": self.param.longitude,
@@ -1423,6 +1507,7 @@ def _display_select(self) -> pn.Card:
             pn.Column(
                 widgets["downscaling_method_text"],
                 widgets["downscaling_method"],
+                widgets["projection_info"],
                 width=200,
             ),
         ),

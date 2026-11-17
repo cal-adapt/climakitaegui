@@ -60,6 +60,13 @@ Repository inspection established the following facts:
 No tracked standalone launcher or Binder configuration was found.
 This migration replaces duplicate dependency files with uv-managed project metadata.
 The repository did not manage a conda environment.
+Localization review
+Data quality pillar review
+ENSO methods (not urgent)
+Knowledge transfer plan
+DFU
+Code review for Calvin
+Analysis
 
 The qualified released backend is
 [`climakitae v1.6.0`](https://github.com/cal-adapt/climakitae/releases/tag/v1.6.0).
@@ -143,15 +150,30 @@ It also removes handlers from the `climakitae` logger.
 Use one fixed service verbosity and do not send package logs to browser sessions.
 The concurrent WRF and LOCA2 checks returned separate results with no observed cross-talk.
 
+### Warming anomaly design
+
+Use the 1850–1900 crossing table for all warming levels. An anomaly subtracts
+the selected reference-window mean from each target window for the same
+simulation. The reference choices are `historical (0.8 degC)` and
+`present day (1.5 deg C)`. Keep targets below the reference and show negative
+anomalies. Exclude only a target equal to the selected reference. Leave missing
+reference data unavailable and show the affected simulations. A level label such
+as `2.0°C` means warming above 1850–1900, not above the legacy 1981–2010 period.
+
+LOCA2 warming calculations require an explicit runtime confirmation before retrieval.
+The selection panel provides a checkbox, which starts unchecked.
+Notebook callers can set `wl_params.loca2_runtime_acknowledged = True`.
+Calculations can take much longer than three minutes; no three-minute application limit applies.
+
 ### Existing GUI helper classification
 
 | GUI surface | Current dependency | v1.6.0 status and migration action |
 |---|---|---|
 | Selector and map | `DataParameters`, `_get_subarea`, `VariableDescriptions` | Replace with `ClimateData`, public option lookup, and `clip`. |
-| Warming explorer | `DataInterface`, `load`, `climakitae.explore.warming` | Legacy retrieval and module are unavailable. Rebuild retrieval and view logic in the GUI. |
-| Threshold explorer | `get_threshold_data`, `threshold_tools` | `get_threshold_data` is unavailable. Use `ClimateData` for input data; retain only independent threshold calculations. |
-| Time-series explorer | `climakitae.explore.timeseries` | Module is unavailable. Rebuild the GUI path without legacy retrieval. |
-| Agnostic plots | `climakitae.explore.agnostic` | Module is unavailable. Adapt plotting to the new result dimensions. |
+| Warming explorer | `DataInterface`, `load`, `climakitae.explore.warming` | Migrated retrieval and anomaly views to `ClimateData`. LOCA2 retrieval and adjusted WRF retrieval pass. WRF monthly anomalies also pass; long-running LOCA2 computation still needs end-to-end validation. |
+| Threshold explorer | `get_threshold_data`, `threshold_tools` | Use `ClimateDataSelection.retrieve()` for named activity data; convert units and calculate counts in the GUI to preserve grouping, duration, and smoothing controls. |
+| Time-series explorer | GUI-owned xarray transformations | Migrated. Accept an explicit Dataset variable or a DataArray. Retrieve GUI selections through `TimeSeries.from_selection()`. |
+| Agnostic plots | Removed | The user removed this feature from the migration scope on November 17, 2026. No replacement is planned. |
 | Core plotting helpers | `climakitae.util.colormap`, `reproject_data` | Available in v1.6.0; verify that retained calls do not use legacy retrieval. |
 
 The released `Clip` processor supports named boundaries, points, bounding boxes,
@@ -260,12 +282,35 @@ and [repository-scope decision](adr/0002-confine-backend-migration-to-gui.md).
 - Complete: move package metadata, dependencies, CI, and documentation builds to pyproject and uv.
 - Complete: add the ClimateData session adapter, isolated query snapshots, result validation, and bounded retrieval jobs.
 - Decision: keep one authoritative ClimateData client per selected activity so combined WRF and LOCA2 queries remain separate.
-- In progress: replace selector state and spatial controls with `ClimateDataSelection`; keep a separate session for each selected activity.
-- Pending: migrate explorer and plotting paths, then remove the selector compatibility alias.
+- Complete: replace selector state and spatial controls with `ClimateDataSelection`; keep a separate session for each selected activity.
+- Complete: migrate threshold retrieval and counts to the named `ClimateData` result contract. Mixed WRF and LOCA2 results display in separate tabs.
+- Complete: migrate warming-level retrieval to the released processor. Compute reference-window anomalies by simulation and retain named WRF/LOCA2 results.
+- Complete: migrate time-series transformations and plots without `climakitae.explore.timeseries`. Preserve simulation labels, seasonal controls, weighted monthly means, and resampled statistics.
+- Complete: remove the agnostic module and the unused selector compatibility alias.
+- In progress: finish long-running LOCA2 warming validation and the remaining plotting-helper audit.
 - Selector validation: `uv run --locked python -m pytest test/core/test_data_interface.py test/core/test_selection_translation.py test/core/test_climate_data.py -q` passed 35 tests.
+- Current GUI validation before the time-series changes: `uv run --locked python -m pytest --no-header -q` passed 57 tests.
 - Live selector initialization completed with the released backend. It exposed WRF and the default `t2` variable.
 - The selector uses `all_touched=True` clipping and HDP station observations. These differ from the legacy selector and are documented in the README.
-- Full-suite collection is blocked in the explorer package. `climakitaegui.explore.thresholds` imports `climakitae.explore.thresholds`, which is absent from `climakitae==1.6.0`; resolve this in the explorer migration task.
+- A LOCA2 query for daily `tasmax`, ACCESS-CM2, 3 km Sacramento County data returned eight warming levels and nine simulations in about 35 seconds. A diagnostic command stopped its one-cell anomaly computation after 180 seconds. This does not establish a calculation failure. A separate one-cell slice still had 5,499,947 Dask tasks.
+- WRF failure cause: default backend validation rejects explicitly requested CESM2 because it lacks a-priori bias adjustment. The filter remains enabled. The same daily UCLA/d01/Sacramento County warming query succeeded with adjusted EC-Earth3. Monthly EC-Earth3 anomalies at 2.0°C relative to 0.8°C computed in about 37 seconds, including retrieval. Seven clipped cells had finite anomalies.
+- Second WRF failure cause: `_normalize_warming_datasets` treated one returned `xr.Dataset` as a mapping of activities, because `xr.Dataset` is a `Mapping`. Single-activity calculations failed with variable names as activity names. A regression test covers this case. After the fix, live monthly WRF EC-Earth3 anomalies at 2.0°C computed in 37 seconds, with seven finite cells.
+- LOCA2 calculation now requires runtime confirmation, including mixed WRF/LOCA2 calculations. Offline tests verify rejection before retrieval, confirmation followed by successful calculation, and unchanged WRF behavior.
+- Time-series live checks: monthly 2001 Sacramento County temperature data passed through `ClimateDataSelection` and `TimeSeries.from_selection()`. WRF EC-Earth3 returned one simulation and 12 time steps. LOCA2 ACCESS-CM2 returned three simulations and 12 time steps. A first-value computation and Panel creation passed for each.
+- A separate LOCA2 monthly precipitation check failed in the released backend's unit-conversion processor: `ConvertUnits._convert_units.<locals>.<lambda>() got an unexpected keyword argument 'freq'`. The GUI time-series transform was not reached.
+- Precipitation failure cause: the GUI requested a conversion from `kg m-2 s-1` to the same unit. In climakitae 1.6.0, the fallback converter for a same-unit flux request does not accept `freq`. A request for `mm` succeeded. The GUI now omits `convert_units` when the target unit equals the native unit. A regression test covers this case. Live monthly LOCA2 ACCESS-CM2 precipitation for 1981-2010, averaged over Sacramento County, then returned three simulations and 360 time steps through `TimeSeries.from_selection()` with a 12-month running mean. The backend defect remains upstream; no upstream code was changed.
+- Single-activity threshold retrieval now distinguishes Dataset inputs from activity mappings. It had the same Dataset-as-Mapping defect as warming retrieval.
+- [Reduced LOCA2 ensemble research](loca2-reduced-ensemble-guidance.md) distinguishes the Krantz skill evaluation from General Use Projections.
+- Complete: LOCA2 uses only the five GUP model/member pairs. An empty model selection uses all five. A non-GUP model raises an error. The GUI filters exact members from the lazy result, because the backend has no member setter. A live monthly Sacramento County check returned five simulations with the published members.
+- Follow-up: add an advanced option for more LOCA2 projections or the full ensemble.
+- Time-series validation: `uv run --locked python -m pytest --no-header -q --disable-warnings` passed 74 tests. Black passed for all five changed Python files. Isort passed for the new time-series implementation and tests.
+- Focused time-series tests passed 16 cases with 93% module coverage. The optional coverage plugin required preloading GUI dependencies because direct instrumented imports failed in NumPy/Dask and pyproj. No project dependency versions were changed.
+
+Repeat the focused coverage check with:
+
+```bash
+uv run --locked --with pytest-cov python -c 'import climakitaegui.explore; import pytest; raise SystemExit(pytest.main(["test/explore/test_timeseries.py", "--cov=climakitaegui.explore.timeseries", "--cov-report=term-missing", "--no-header", "-q", "--disable-warnings"]))'
+```
 
 ## State and execution
 
@@ -282,6 +327,8 @@ Prefer extending existing GUI modules over creating a hierarchy of pass-through 
 
 - Each GUI session owns one persistent `ClimateData` instance for each selected activity.
 - Combined WRF and LOCA2 selections use separate query branches and return a named mapping.
+- Decision (2026-11-17): the GUI does not offer the combined WRF and LOCA2 method. `_build_queries` rejects `"Dynamical+Statistical"`. The named-mapping result contract stays, but each selection now has one activity.
+- Decision (2026-11-17): the WRF model list excludes `NON_WRF_BA_MODELS` (CESM2, CNRM-ESM2-1, FGOALS-g3). ERA5 stays for Historical Reconstruction. The backend unadjusted-model filter stays enabled.
 - A small GUI layer owns widget notifications and display-only settings.
 - Human-readable labels map to backend identifiers inside the GUI.
 - Widget values reflect authoritative query state; they are not a second independently mutable query model.
@@ -455,9 +502,9 @@ UV_PROJECT_ENVIRONMENT=/tmp/climakitaegui-312.uLS4Fe uv sync --locked --extra do
 UV_PROJECT_ENVIRONMENT=/tmp/climakitaegui-312.uLS4Fe uv run --locked --extra docs --python 3.12 sphinx-build -b html docs /tmp/climakitaegui-312.uLS4Fe/docs-build
 ```
 
-The tracked GUI tests did not collect on either Python version.
+An earlier cross-version check did not collect the tracked GUI tests.
 The released backend no longer provides `climakitae.explore.thresholds`.
-The GUI migration must replace this legacy import before the test job can pass.
+The threshold migration replaced this import, and the current tracked test suite passes.
 The locked Black check also found pre-existing formatting in
 `test/core/test_data_interface.py` and the untracked `prototype_app.py`.
 No unrelated formatting changes were made.
