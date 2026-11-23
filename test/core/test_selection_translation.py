@@ -156,6 +156,58 @@ class TestSelectionTranslation:
         assert sessions["WRF"].selection["institution_id"] == "UCLA"
         assert "data_interface" not in sessions["WRF"].selection
 
+    def test_retrieval_status_and_close_cover_activity_session(self):
+        """Expose current worker state and close its session."""
+
+        class StatefulSession(_FakeSelectionSession):
+            """Provide the worker state required by ClimateDataSelection."""
+
+            def __init__(self, activity_id):
+                """Initialize query state and retrieval status."""
+                super().__init__(activity_id)
+                self.status = "idle"
+                self.error = ""
+                self.message = ""
+                self.result_is_stale = False
+                self.closed = False
+
+            def close(self):
+                """Record session cleanup."""
+                self.closed = True
+
+        sessions = {}
+
+        def make_session(activity_id):
+            """Create and record one activity session."""
+            session = StatefulSession(activity_id)
+            sessions[activity_id] = session
+            return session
+
+        selection = ClimateDataSelection(
+            session_factory=make_session,
+            option_factory=_FakeOptionFactory(),
+            data_catalog=_FakeDataCatalog(),
+            variable_descriptions=[_variable_description("t2", "Dynamical")],
+        )
+        session = sessions["WRF"]
+
+        assert selection.retrieval_status == "idle"
+        session.status = "running"
+        assert selection.retrieval_status == "running"
+        session.status = "succeeded"
+        session.result_is_stale = True
+        assert selection.retrieval_status == "stale"
+        session.result_is_stale = False
+        assert selection.retrieval_status == "succeeded"
+        session.status = "failed"
+        session.error = "Backend failed."
+        assert selection.retrieval_status == "failed"
+        assert selection.retrieval_error == "Backend failed."
+
+        selection.close()
+
+        assert session.closed
+
     def test_selector_rejects_combined_wrf_and_loca2_method(self):
         """Do not allow one selection to request both WRF and LOCA2 data."""
         selection = ClimateDataSelection(
