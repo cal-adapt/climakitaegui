@@ -714,6 +714,9 @@ class ClimateDataSelection(param.Parameterized):
         try:
             self._refresh_data_type_options()
             activities = self._selected_activity_ids()
+            for activity_id, session in self._activity_sessions.items():
+                if activity_id not in activities:
+                    session.cancel()
             self._source_options_by_activity = {}
             metadata_by_activity = {}
             for activity_id in activities:
@@ -1100,12 +1103,63 @@ class ClimateDataSelection(param.Parameterized):
         return job_ids
 
     def cancel(self) -> dict[str, bool]:
-        """Request cancellation for every selected activity job."""
+        """Request cancellation for every active activity job."""
         return {
-            activity_id: self._activity_sessions[activity_id].cancel()
+            activity_id: session.cancel()
+            for activity_id, session in self._activity_sessions.items()
+        }
+
+    def close(self) -> None:
+        """Close every activity session owned by this selection."""
+        for session in self._activity_sessions.values():
+            session.close()
+
+    @property
+    def retrieval_status(self) -> str:
+        """Return the aggregate status of the current selection retrieval."""
+        sessions = list(self._activity_sessions.items())
+        if any(
+            session.status in {"running", "cancelling"}
+            for _, session in sessions
+        ):
+            return "running"
+
+        selected_sessions = [
+            self._activity_sessions[activity_id]
             for activity_id in self._selected_activity_ids()
             if activity_id in self._activity_sessions
-        }
+        ]
+        if any(session.status == "failed" for session in selected_sessions):
+            return "failed"
+        if any(session.status == "cancelled" for session in selected_sessions):
+            return "cancelled"
+        if any(session.result_is_stale for session in selected_sessions):
+            return "stale"
+        if selected_sessions and all(
+            session.status == "succeeded" for session in selected_sessions
+        ):
+            return "succeeded"
+        return "idle"
+
+    @property
+    def retrieval_error(self) -> str:
+        """Return errors for the currently selected activity sessions."""
+        return "; ".join(
+            session.error
+            for activity_id in self._selected_activity_ids()
+            if (session := self._activity_sessions.get(activity_id)) is not None
+            and session.error
+        )
+
+    @property
+    def retrieval_message(self) -> str:
+        """Return the latest message for the currently selected activities."""
+        return "; ".join(
+            session.message
+            for activity_id in self._selected_activity_ids()
+            if (session := self._activity_sessions.get(activity_id)) is not None
+            and session.message
+        )
 
     @staticmethod
     def _restrict_projections(activity_id: str, dataset: Any) -> Any:
