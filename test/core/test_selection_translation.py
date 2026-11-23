@@ -208,6 +208,46 @@ class TestSelectionTranslation:
 
         assert session.closed
 
+    def test_switching_activity_requests_cancellation_of_inactive_jobs(self):
+        """Stop a WRF job when the user changes the selector to LOCA2."""
+
+        class CancellableSession(_FakeSelectionSession):
+            """Record cancellation requests for an active worker."""
+
+            def __init__(self, activity_id):
+                """Initialize a pending retrieval."""
+                super().__init__(activity_id)
+                self.status = "running"
+                self.cancel_requested = False
+
+            def cancel(self):
+                """Record that the old activity was cancelled."""
+                self.cancel_requested = True
+                return False
+
+        sessions = {}
+
+        def make_session(activity_id):
+            """Create and record one activity session."""
+            session = CancellableSession(activity_id)
+            sessions[activity_id] = session
+            return session
+
+        selection = ClimateDataSelection(
+            session_factory=make_session,
+            option_factory=_FakeOptionFactory(),
+            data_catalog=_FakeDataCatalog(),
+            variable_descriptions=[
+                _variable_description("t2", "Dynamical"),
+                _variable_description("tas", "Statistical"),
+            ],
+        )
+
+        selection.downscaling_method = "Statistical"
+
+        assert sessions["WRF"].cancel_requested
+        assert selection.variable_ids_by_activity == {"LOCA2": "tas"}
+
     def test_selector_rejects_combined_wrf_and_loca2_method(self):
         """Do not allow one selection to request both WRF and LOCA2 data."""
         selection = ClimateDataSelection(
