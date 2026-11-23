@@ -100,3 +100,36 @@ def test_browser_app_submits_polls_and_closes_session(monkeypatch):
     assert callbacks
     callbacks[0](None)
     assert selection.closed
+
+
+def test_browser_app_displays_submission_errors(monkeypatch):
+    """Show invalid query errors instead of leaving the page without feedback."""
+
+    class InvalidSelection(FakeSelection):
+        """Raise an expected validation error when retrieval starts."""
+
+        def submit(self):
+            """Reject a query with no selected variable."""
+            raise ValueError("Select an available variable before retrieval.")
+
+    selection = InvalidSelection()
+    monkeypatch.setattr(
+        pn.state,
+        "add_periodic_callback",
+        lambda callback, period, start: FakePeriodicCallback(callback),
+    )
+    monkeypatch.setattr(pn.state, "on_session_destroyed", lambda callback: None)
+
+    app = create_app(selection_factory=lambda: selection)
+    submit_button = next(
+        button
+        for button in app.select(pn.widgets.Button)
+        if button.name == "Retrieve data"
+    )
+    submit_button.clicks += 1
+
+    assert any(
+        pane.object
+        == "Retrieval could not start: Select an available variable before retrieval."
+        for pane in app.select(pn.pane.Markdown)
+    )
