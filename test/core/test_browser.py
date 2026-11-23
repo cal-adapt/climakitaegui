@@ -3,7 +3,7 @@
 import panel as pn
 import xarray as xr
 
-from climakitaegui.browser import create_app
+from climakitaegui.browser import create_app, main
 
 
 class FakePeriodicCallback:
@@ -133,3 +133,23 @@ def test_browser_app_displays_submission_errors(monkeypatch):
         == "Retrieval could not start: Select an available variable before retrieval."
         for pane in app.select(pn.pane.Markdown)
     )
+
+
+def test_main_serves_the_per_session_app_factory(monkeypatch):
+    """Pass the app factory to Panel so each browser session gets new state."""
+    calls = []
+
+    def serve(app_factory, **kwargs):
+        """Record the app and server options."""
+        calls.append((app_factory, kwargs))
+
+    monkeypatch.setattr(pn, "serve", serve)
+
+    main()
+
+    assert calls == [
+        (
+            create_app,
+            {"address": "127.0.0.1", "port": 5006, "show": True},
+        )
+    ]
