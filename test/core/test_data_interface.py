@@ -65,9 +65,10 @@ class TestAddResToAx:
         """Test that _add_res_to_ax adds geometries and annotations to the axis."""
         _, ax, poly = setup_map
 
-        with patch.object(ax, "add_geometries") as mock_add_geometries, patch.object(
-            ax, "annotate"
-        ) as mock_annotate:
+        with (
+            patch.object(ax, "add_geometries") as mock_add_geometries,
+            patch.object(ax, "annotate") as mock_annotate,
+        ):
 
             _add_res_to_ax(poly, ax, 28, (-154, 33.8), "45 km", "green")
 
@@ -428,9 +429,10 @@ def test_resolution_labels(expected_label):
     ax = fig.add_subplot(111, projection=proj)
     poly = Polygon([(-123, 9), (-156, 35), (-102, 67), (-84, 26)])
 
-    with patch.object(ax, "add_geometries") as _, patch.object(
-        ax, "annotate"
-    ) as mock_annotate:
+    with (
+        patch.object(ax, "add_geometries") as _,
+        patch.object(ax, "annotate") as mock_annotate,
+    ):
 
         _add_res_to_ax(poly, ax, 28, (-154, 33.8), expected_label, "green")
 

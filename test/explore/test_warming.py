@@ -9,16 +9,16 @@ import param
 import pytest
 import xarray as xr
 
+from climakitaegui.core.data_interface import _load_variable_descriptions
 from climakitaegui.explore.warming import (
     IPCCVisualize,
     WarmingLevelChoose,
-    WarmingLevelVisualize,
     WarmingLevels,
+    WarmingLevelVisualize,
     _normalize_warming_datasets,
     _unavailable_simulations,
     _warming_level_windows,
 )
-from climakitaegui.core.data_interface import _load_variable_descriptions
 
 
 class TestWarmingLevelsCalculation:

@@ -6,16 +6,16 @@ from typing import Any
 import panel as pn
 import param
 import xarray as xr
-
 from climakitae.core.constants import UNSET
-from climakitaegui.core.data_interface import ClimateDataSelection
-from climakitaegui.explore.threshold_tools import plot_exceedance_count
 from climakitae.explore.threshold_tools import (
-    get_exceedance_count,
-    exceedance_plot_title,
     exceedance_plot_subtitle,
+    exceedance_plot_title,
+    get_exceedance_count,
 )
 from climakitae.util.unit_conversions import convert_units
+
+from climakitaegui.core.data_interface import ClimateDataSelection
+from climakitaegui.explore.threshold_tools import plot_exceedance_count
 
 # Remove param's parameter descriptions from docstring because
 # ANSI escape sequences in them complicate their rendering

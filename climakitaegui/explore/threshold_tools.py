@@ -1,12 +1,12 @@
 import cartopy.crs as ccrs
 import geoviews as gv
-from holoviews import opts
-from holoviews.core.overlay import Overlay
 import hvplot.pandas
 import hvplot.xarray
 import panel as pn
 import xarray as xr
 from climakitae.util.colormap import read_ae_colormap
+from holoviews import opts
+from holoviews.core.overlay import Overlay
 
 _SCENARIO_LABELS = {
     "historical": "Historical Climate",

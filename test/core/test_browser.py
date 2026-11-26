@@ -87,15 +87,12 @@ def test_browser_app_submits_polls_and_closes_session(monkeypatch):
     assert periodic_callbacks[0].running
 
     selection.retrieval_status = "succeeded"
-    selection.results = {
-        "WRF": xr.Dataset({"tasmax": (("time",), [1.0, 2.0])})
-    }
+    selection.results = {"WRF": xr.Dataset({"tasmax": (("time",), [1.0, 2.0])})}
     periodic_callbacks[0].callback()
 
     assert not periodic_callbacks[0].running
     assert any(
-        pane.object == "Retrieval complete."
-        for pane in app.select(pn.pane.Markdown)
+        pane.object == "Retrieval complete." for pane in app.select(pn.pane.Markdown)
     )
     assert callbacks
     callbacks[0](None)

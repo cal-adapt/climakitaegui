@@ -1,13 +1,23 @@
 import warnings
-import numpy as np
+from functools import lru_cache
+from typing import Tuple
+
 import holoviews as hv
 import hvplot.xarray
-from matplotlib.figure import Figure
-from typing import Tuple
+import numpy as np
+import pandas as pd
 import xarray as xr
 from climakitae.util.colormap import read_ae_colormap
 from climakitae.util.utils import reproject_data
-from climakitae.core.data_interface import VariableDescriptions
+from matplotlib.figure import Figure
+
+from climakitaegui.core.data_interface import _load_variable_descriptions
+
+
+@lru_cache(maxsize=1)
+def _variable_descriptions() -> pd.DataFrame:
+    """Load plotting metadata through the GUI's ClimateData metadata helper."""
+    return pd.DataFrame(_load_variable_descriptions())
 
 
 def compute_vmin_vmax(da_min: xr.Dataset, da_max: xr.Dataset) -> Tuple[int, int, bool]:
@@ -85,10 +95,7 @@ def view(
 
     """
 
-    var_desc = VariableDescriptions()
-    var_desc.load()
-
-    variable_descriptions = var_desc.variable_descriptions
+    variable_descriptions = _variable_descriptions()
 
     # Warn user about speed if passing a zarr to the function
     if data.chunks is None or str(data.chunks) == "Frozen({})":

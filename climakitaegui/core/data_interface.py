@@ -1118,10 +1118,7 @@ class ClimateDataSelection(param.Parameterized):
     def retrieval_status(self) -> str:
         """Return the aggregate status of the current selection retrieval."""
         sessions = list(self._activity_sessions.items())
-        if any(
-            session.status in {"running", "cancelling"}
-            for _, session in sessions
-        ):
+        if any(session.status in {"running", "cancelling"} for _, session in sessions):
             return "running"
 
         selected_sessions = [

@@ -287,11 +287,12 @@ and [repository-scope decision](adr/0002-confine-backend-migration-to-gui.md).
 - Complete: migrate warming-level retrieval to the released processor. Compute reference-window anomalies by simulation and retain named WRF/LOCA2 results.
 - Complete: migrate time-series transformations and plots without `climakitae.explore.timeseries`. Preserve simulation labels, seasonal controls, weighted monthly means, and resampled statistics.
 - Complete: remove the agnostic module and the unused selector compatibility alias.
-- In progress: finish the plotting-helper audit. Remaining item: the core `view()` contract for Dataset input and the README example.
+- Complete: audit the plotting helpers. `view()` accepts one `DataArray`; the README now selects the configured variable by activity and variable ID. The helper loads variable descriptions through the GUI metadata reader, not `climakitae.core.data_interface.VariableDescriptions`.
 - Complete: warming postage stamps compute the lazy time-mean snapshots once before plotting. Before this change, `_unavailable_simulations()` failed on Dask arrays. Panel text now states the selected window length instead of a fixed 30 years.
 - Complete: add `datashader` as a runtime dependency. The warming maps use `rasterize=True`, which requires it, and the old package metadata did not declare it.
 - Complete: threshold plots accept the ClimateData `sim` dimension. Labels split into `simulation` (model and member) and `scenario` (SSP). Labels in another form plot as simulations without a scenario selector. Legacy `simulation` and `scenario` dimensions still plot.
 - Complete: remove the TMY CDF helper and its test. Pre-computed climate profiles exist at `s3://cadcat/climate-profiles/` (TMY index: 525 files, 33 HadISD stations, four bias-adjusted WRF models, four GWL periods). A later feature can show them; climakitae 1.6.0 has no reader for this collection.
+- Complete: add a core-view regression test for a `DataArray` with current spatial coordinates. Keep `view()` input as an explicit `DataArray`; do not select the first variable from a `Dataset`.
 - Selector validation: `uv run --locked python -m pytest test/core/test_data_interface.py test/core/test_selection_translation.py test/core/test_climate_data.py -q` passed 35 tests.
 - Current GUI validation before the time-series changes: `uv run --locked python -m pytest --no-header -q` passed 57 tests.
 - Live selector initialization completed with the released backend. It exposed WRF and the default `t2` variable.

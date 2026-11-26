@@ -1,0 +1,55 @@
+site_name: climakitaegui
+site_description: Notebook selection and plotting tools for climakitae
+site_url: https://climakitaegui.readthedocs.io/en/latest/
+repo_url: https://github.com/cal-adapt/climakitaegui
+edit_uri: edit/main/docs/
+
+theme:
+  name: material
+  logo: _static/cae-map.png
+  favicon: _static/cae-map.png
+  features:
+    - navigation.indexes
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          options:
+            docstring_style: numpy
+            members_order: source
+            show_root_heading: true
+            show_source: false
+
+nav:
+  - Home: index.md
+  - Install: installation.md
+  - Get started: getting-started.md
+  - Explorers: explorers.md
+  - Migration: migration.md
+  - LOCA2 projections: loca2-reduced-ensemble-guidance.md
+  - API reference: api-reference.md
+  - Decisions:
+      - Isolated selection state: adr/0001-persistent-selection-with-isolated-execution.md
+      - Migration boundary: adr/0002-confine-backend-migration-to-gui.md
+  - Contributing: contributing.md
+
+exclude_docs: |
+  climatedata-migration-plan.md
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - pymdownx.details
+  - pymdownx.highlight
+  - pymdownx.superfences
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/cal-adapt/climakitaegui

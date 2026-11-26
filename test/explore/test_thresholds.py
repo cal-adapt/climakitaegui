@@ -3,21 +3,21 @@
 import importlib
 
 import pandas as pd
-import param
 import panel as pn
+import param
 import pytest
 import xarray as xr
-
 from climakitae.core.constants import UNSET
+
 from climakitaegui.explore.threshold_tools import (
     _split_sim_dimension,
     plot_exceedance_count,
 )
 from climakitaegui.explore.thresholds import (
+    ThresholdParameters,
     _convert_threshold_units,
     _retrieve_threshold_data,
     _threshold_result_view,
-    ThresholdParameters,
 )
 
 
