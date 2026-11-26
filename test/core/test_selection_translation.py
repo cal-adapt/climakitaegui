@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import dask.array as da
 import geopandas as gpd
+import panel as pn
 import param
 import pytest
 import xarray as xr
@@ -11,6 +12,7 @@ from shapely.geometry import Point, box
 
 from climakitaegui.core.data_interface import (
     ClimateDataSelection,
+    Select,
     _build_queries,
     _select_general_use_projections,
 )
@@ -56,6 +58,52 @@ class _FakeOptionFactory:
         if boundary_type is None:
             return ["none", "lat/lon", "states"]
         return ["CA"]
+
+
+class TestSelectionWidgets:
+    """Test the notebook controls with real Panel bindings."""
+
+    @pytest.fixture
+    def selection(self):
+        """Create a selector with controlled catalog and boundary options."""
+
+        class Options(_FakeOptionFactory):
+            """Expose two counties and their boundary category."""
+
+            def get_boundaries(self, boundary_type=None):
+                """Return category names or searchable location names."""
+                if boundary_type is None:
+                    return ["none", "lat/lon", "states", "CA counties"]
+                if boundary_type == "CA counties":
+                    return ["Alameda", "Contra Costa"]
+                return ["CA"]
+
+        return Select(
+            session_factory=_FakeSelectionSession,
+            option_factory=Options(),
+            data_catalog=_FakeDataCatalog(),
+            variable_descriptions=[_variable_description("t2", "Dynamical")],
+        )
+
+    def test_default_view_limits_controls_to_warming_data(self, selection):
+        """Start with historical warming and omit removed or advanced controls."""
+        panel = selection.show()
+        query = selection._activity_sessions["WRF"].selection
+        assert query["processes"]["warming_level"]["warming_levels"] == [0.8]
+        widgets = panel.select(pn.widgets.Widget)
+        assert not panel.select(pn.widgets.RangeSlider)
+        assert not panel.select(pn.widgets.IntSlider)
+        assert all(widget.name != "Stations" for widget in widgets)
+        assert all(
+            "Stations" not in widget.options
+            for widget in widgets
+            if hasattr(widget, "options")
+        )
+        assert all(
+            "Time" not in widget.options
+            for widget in widgets
+            if hasattr(widget, "options")
+        )
 
 
 class _FakeDataCatalog:

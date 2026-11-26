@@ -24,7 +24,7 @@ from holoviews import opts
 from scipy.stats import pearson3
 
 from climakitaegui.core.data_interface import (
-    ClimateDataSelection,
+    Select,
     _selections_param_to_panel,
 )
 from climakitaegui.core.data_view import compute_vmin_vmax
@@ -301,7 +301,7 @@ def _check_single_spatial_dims(da: xr.DataArray):
     return False
 
 
-class WarmingLevelChoose(ClimateDataSelection):
+class WarmingLevelChoose(Select):
     """Configure ClimateData retrieval for the warming-level explorer."""
 
     anom = param.Selector(
@@ -434,20 +434,10 @@ def warming_levels_select(self) -> pn.Card:
         self.map_view,
         widgets["area_subset"],
         widgets["cached_area"],
-        widgets["latitude"],
-        widgets["longitude"],
         width=220,
     )
 
     gwl_specific = pn.Row(
-        pn.Column(
-            pn.widgets.StaticText(
-                value=self.param.warming_level_window.doc,
-                name="",
-            ),
-            pn.widgets.IntSlider.from_param(self.param.warming_level_window, name=""),
-            width=250,
-        ),
         pn.Column(
             pn.widgets.StaticText(value=self.param.anom.doc, name=""),
             pn.widgets.RadioBoxGroup.from_param(self.param.anom, name="", inline=True),

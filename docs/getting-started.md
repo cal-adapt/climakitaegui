@@ -11,6 +11,29 @@ selection = ckg.Select()
 selection.show()
 ```
 
+The default view uses warming levels and starts at 0.8 degrees C.
+Enable **Advanced options** to select a time range and scenarios.
+You can also start with `ckg.Select(advanced=True)`.
+
+Type in **Location selection** to search boundary names.
+Select one county or several counties.
+The location options and map update when you change the selection.
+
+The GUI does not offer stations, coordinate boxes, or warming-window controls.
+Use `ClimateDataSelection` for programmatic station and coordinate queries.
+Set `warming_level_window` programmatically when you need a different window.
+
+Initialize Panel before displaying the GUI in a VS Code notebook:
+
+```python
+import panel as pn
+
+pn.extension(comms="ipywidgets")
+```
+
+The package includes `jupyter-bokeh` for this communication channel.
+After you update the kernel environment, restart the kernel and run the initialization cell again.
+
 Choose one downscaling method and set the query fields.
 Then retrieve the dataset:
 

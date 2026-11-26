@@ -279,7 +279,7 @@ class TestSelectionsParamToPanel:
 
             area_subset = param.String(default="none")
             area_average = param.Boolean(default=False)
-            cached_area = param.String()
+            cached_area = param.ListSelector(default=[], objects=[])
             data_type = param.String(default="Grid")
             _data_warning = param.String()
             downscaling_method = param.String(default="Dynamical")
@@ -309,10 +309,9 @@ class TestSelectionsParamToPanel:
         # Optional: Add specific behavior for selection widgets
         return mock_self
 
-    @patch("panel.widgets.IntSlider.from_param")
     @patch("panel.widgets.Select.from_param")
     @patch("panel.widgets.RadioBoxGroup.from_param")
-    @patch("panel.widgets.MultiSelect.from_param")
+    @patch("panel.widgets.MultiChoice.from_param")
     @patch("panel.widgets.StaticText")
     @patch("panel.widgets.CheckBoxGroup.from_param")
     @patch("panel.widgets.RangeSlider.from_param")
@@ -324,7 +323,6 @@ class TestSelectionsParamToPanel:
         mock_multi_select,
         mock_radio_box,
         mock_select,
-        mock_int_slider,
         mock_self,
     ):
         """Test that _selections_param_to_panel creates all the necessary widgets."""
@@ -335,7 +333,6 @@ class TestSelectionsParamToPanel:
             mock_multi_select,
             mock_radio_box,
             mock_select,
-            mock_int_slider,
         ]:
             mock_widget.return_value = MagicMock()
 
@@ -351,7 +348,6 @@ class TestSelectionsParamToPanel:
         assert mock_static_text.called
         assert mock_checkbox.called
         assert mock_range_slider.called
-        assert mock_int_slider.called
 
 
 class TestDisplaySelect:
@@ -371,14 +367,14 @@ class TestDisplaySelect:
     @patch("panel.Row")
     @patch("panel.Card")
     @patch("panel.layout.Divider")
-    @patch("panel.Spacer")
-    @patch("panel.widgets.StaticText")
-    @patch("panel.widgets.CheckBoxGroup.from_param")
+    @patch("panel.FlexBox")
+    @patch("panel.bind")
+    @patch("panel.widgets.Checkbox.from_param")
     def test_display_select(
         self,
         mock_checkbox,
-        mock_static_text,
-        mock_spacer,
+        mock_bind,
+        mock_flexbox,
         mock_divider,
         mock_card,
         mock_row,

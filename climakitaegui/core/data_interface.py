@@ -918,17 +918,20 @@ class ClimateDataSelection(param.Parameterized):
         if not indices_available:
             self.variable_type = "Variable"
 
-    def _update_boundary_options(self) -> None:
-        """Refresh the selected boundary category and name options."""
-        previous_areas = list(self.cached_area)
-        categories = self._option_factory.get_boundaries()
-        categories = [
+    def _boundary_categories(self) -> list[str]:
+        """Return supported boundary categories from the public catalog."""
+        return [
             category
-            for category in categories
+            for category in self._option_factory.get_boundaries()
             if category == "none"
             or category == "lat/lon"
             or category in _BOUNDARY_ACCESSORS
         ]
+
+    def _update_boundary_options(self) -> None:
+        """Refresh the selected boundary category and name options."""
+        previous_areas = list(self.cached_area)
+        categories = self._boundary_categories()
         self.param.area_subset.objects = categories
         if self.area_subset not in categories:
             self.area_subset = "none"
@@ -1374,16 +1377,62 @@ class ClimateDataSelection(param.Parameterized):
 
 
 class Select(ClimateDataSelection):
-    """Class for storing and displaying data retrieval parameters interactively.
-    ClimateDataSelection can be used instead if you do not need to show
-    the parameters.
+    """Display warming selections with optional advanced time-based controls.
 
+    Parameters
+    ----------
+    advanced : bool, optional
+        Show approach and time-based controls. Defaults to False.
+    **params
+        Initial climate selections. Use ClimateDataSelection for programmatic
+        station and coordinate-box queries.
     """
 
-    def show(self) -> pn.Card:
-        # Show panel visually
-        select_panel = _display_select(self)
-        return select_panel
+    advanced = param.Boolean(default=False, label="Advanced options")
+    data_type = param.Selector(default="Gridded", objects=["Gridded"])
+    warming_level = param.ListSelector(default=[0.8], objects=WARMING_LEVELS)
+
+    def __init__(self, **params: Any) -> None:
+        """Start in warming mode unless a time-based GUI is requested."""
+        if params.get("area_subset") == "lat/lon":
+            raise ValueError(
+                "Coordinate boxes are programmatic only; use ClimateDataSelection."
+            )
+        params.setdefault(
+            "approach", "Time" if params.get("advanced", False) else "Warming Level"
+        )
+        if params["approach"] == "Time":
+            params["advanced"] = True
+        super().__init__(**params)
+
+    def _refresh_data_type_options(self) -> None:
+        """Keep GUI selections gridded without changing programmatic queries."""
+        super()._refresh_data_type_options()
+        self.param.data_type.objects = ["Gridded"]
+
+    def _boundary_categories(self) -> list[str]:
+        """Expose named boundaries without coordinate-box GUI controls."""
+        return [
+            category
+            for category in super()._boundary_categories()
+            if category != "lat/lon"
+        ]
+
+    @param.depends("advanced", watch=True)
+    def _update_default_approach(self) -> None:
+        """Return to warming selections when advanced controls are closed."""
+        if not self.advanced:
+            self.approach = "Warming Level"
+
+    @param.depends("approach", watch=True)
+    def _update_advanced_view(self) -> None:
+        """Reveal advanced controls for programmatic time-based selections."""
+        if self.approach == "Time":
+            self.advanced = True
+
+    def show(self) -> pn.Column:
+        """Return the shared reactive notebook and browser selection form."""
+        return _display_select(self)
 
 
 def _selections_param_to_panel(self) -> dict:
@@ -1405,15 +1454,12 @@ def _selections_param_to_panel(self) -> dict:
     area_average = pn.widgets.RadioBoxGroup.from_param(
         self.param.area_average, inline=True
     )
-    cached_area = pn.widgets.MultiSelect.from_param(
-        self.param.cached_area, name="Location selection", width=225
-    )
-    data_type_text = pn.widgets.StaticText(
-        value="",
-        name="Data Type",
-    )
-    data_type = pn.widgets.RadioBoxGroup.from_param(
-        self.param.data_type, inline=False, name=""
+    cached_area = pn.widgets.MultiChoice.from_param(
+        self.param.cached_area,
+        name="Location selection",
+        options=list(self.param.cached_area.objects),
+        placeholder="Type a location name",
+        width=280,
     )
     data_warning = pn.widgets.StaticText.from_param(
         self.param._data_warning, name="", styles={"color": "red"}
@@ -1431,9 +1477,6 @@ def _selections_param_to_panel(self) -> dict:
     )
     historical_selection = pn.widgets.CheckBoxGroup.from_param(
         self.param.scenario_historical
-    )
-    station_data_info = pn.widgets.StaticText.from_param(
-        self.param._station_data_info, name="", styles={"color": "red"}
     )
     ssp_selection_text = pn.widgets.StaticText(
         value="<br> Shared Socioeconomic Pathways (SSPs) represent different global emissions scenarios",
@@ -1481,27 +1524,15 @@ def _selections_param_to_panel(self) -> dict:
         value="",
         name="Warming Level (°C)",
     )
-    warming_level_window = pn.widgets.IntSlider.from_param(
-        self.param.warming_level_window, name="", width=240
-    )
-    warming_level_window_text = pn.widgets.StaticText(
-        value="e.g. 15 means a 30yr window",
-        name="Years around Global Warming Level (+/-)",
-    )
     widgets_dict = {
         "area_average": area_average,
         "area_subset": area_subset,
         "cached_area": cached_area,
-        "data_type": data_type,
-        "data_type_text": data_type_text,
         "data_warning": data_warning,
         "downscaling_method": downscaling_method,
         "projection_info": projection_info,
         "historical_selection": historical_selection,
-        "latitude": self.param.latitude,
-        "longitude": self.param.longitude,
         "resolution": resolution,
-        "station_data_info": station_data_info,
         "ssp_selection": ssp_selection,
         "approach": approach,
         "timescale": timescale,
@@ -1511,7 +1542,6 @@ def _selections_param_to_panel(self) -> dict:
         "variable_description": variable_description,
         "variable_type": variable_type,
         "warming_level": warming_level,
-        "warming_level_window": warming_level_window,
     }
     text_dict = {
         "area_average_text": area_average_text,
@@ -1525,13 +1555,12 @@ def _selections_param_to_panel(self) -> dict:
         "timescale_text": timescale_text,
         "variable_text": variable_text,
         "warming_level_text": warming_level_text,
-        "warming_level_window_text": warming_level_window_text,
     }
 
     return widgets_dict | text_dict
 
 
-def _display_select(self) -> pn.Card:
+def _display_select(self: Select) -> pn.Column:
     """Called by Select at the beginning of the workflow, to capture user
     selections. Displays panel of widgets from which to make selections.
     Modifies ClimateDataSelection, which is used by retrieve() to build an
@@ -1539,29 +1568,16 @@ def _display_select(self) -> pn.Card:
 
     Returns
     -------
-    pn.Card
+    pn.Column
 
     """
     # Get formatted panel widgets for each parameter
     widgets = _selections_param_to_panel(self)
 
-    # These are top-level choices
-    # This is the first thing the user will see in the panel
     top_level_choices = pn.Column(
-        pn.Row(
-            pn.Column(
-                widgets["data_type_text"],
-                widgets["data_type"],
-                width=200,
-            ),
-            pn.Column(widgets["approach_text"], widgets["approach"], width=200),
-            pn.Column(
-                widgets["downscaling_method_text"],
-                widgets["downscaling_method"],
-                widgets["projection_info"],
-                width=200,
-            ),
-        ),
+        widgets["downscaling_method_text"],
+        widgets["downscaling_method"],
+        widgets["projection_info"],
     )
 
     # Choices for variable, unit, timescale, and resolution
@@ -1579,36 +1595,15 @@ def _display_select(self) -> pn.Card:
                 pn.Column(widgets["timescale_text"], widgets["timescale"], width=100),
                 pn.Column(widgets["resolution_text"], widgets["resolution"], width=100),
             ),
-            pn.Column(widgets["station_data_info"], width=300),
         ),
     )
 
-    # Options for a warming level approach
     warming_level_approach = pn.Column(
-        pn.widgets.StaticText(
-            value='Options only valid if retrievel method is set to "Warming Level"',
-            name="WARMING LEVELS APPROACH",
-        ),
-        pn.Row(
-            pn.Column(
-                widgets["warming_level_window_text"],
-                widgets["warming_level_window"],
-                width=270,
-            ),
-            pn.Column(
-                widgets["warming_level_text"],
-                widgets["warming_level"],
-                width=250,
-            ),
-        ),
+        widgets["warming_level_text"],
+        widgets["warming_level"],
     )
 
-    # Options for a time-based approach
     time_approach = pn.Column(
-        pn.widgets.StaticText(
-            value='Options only valid if retrievel method is set to "Time"',
-            name="TIME-BASED APPROACH",
-        ),
         pn.Row(
             pn.Column(
                 widgets["time_slice_text"],
@@ -1623,38 +1618,21 @@ def _display_select(self) -> pn.Card:
         ),
     )
 
-    # Location options
     col_1_location = pn.Column(
         self.map_view,
         widgets["area_subset"],
         widgets["cached_area"],
-        widgets["latitude"],
-        widgets["longitude"],
         widgets["area_average_text"],
         widgets["area_average"],
-        pn.Spacer(
-            height=150
-        ),  # Need to add empty space to make card larger to fit all the stations
         width=310,
-    )
-    col_2_location = pn.Column(
-        pn.Spacer(height=10),
-        pn.widgets.StaticText(
-            value="",
-            name="Stations",
-        ),
-        pn.widgets.CheckBoxGroup.from_param(self.param.stations, name=""),
-        width=300,
-        margin=(0, 0, 0, 15),
     )
 
     # Combine panel elements to create the card for the location options
     loc_card = pn.Card(
-        pn.Row(col_1_location, col_2_location),
+        col_1_location,
         title="Location Options for the Selected Data",
         collapsible=False,
-        width=635,
-        height=775,
+        width=350,
         styles={
             "header_background": "lightgrey",
             "border-radius": "5px",
@@ -1663,19 +1641,26 @@ def _display_select(self) -> pn.Card:
         },
     )
 
-    # Combine panel elements to create the card for the data options
+    def approach_options(advanced: bool, approach: str) -> pn.Column:
+        """Display only the controls relevant to the selected view and approach."""
+        if not advanced:
+            return warming_level_approach
+        return pn.Column(
+            widgets["approach_text"],
+            widgets["approach"],
+            time_approach if approach == "Time" else warming_level_approach,
+        )
+
     data_card = pn.Card(
         top_level_choices,
         pn.layout.Divider(margin=(-10, 0, 0, 0)),
         variable_stuff,
         pn.layout.Divider(margin=(-10, 0, 0, 0)),
-        warming_level_approach,
-        pn.layout.Divider(margin=(-10, 0, 0, 0)),
-        time_approach,
+        pn.bind(approach_options, self.param.advanced, self.param.approach),
+        widgets["data_warning"],
         title="Data Options in the Cal-Adapt Analytics Engine",
         collapsible=False,
         width=635,
-        height=775,
         styles={
             "header_background": "lightgrey",
             "border-radius": "5px",
@@ -1684,7 +1669,7 @@ def _display_select(self) -> pn.Card:
         },
     )
 
-    # Combine both cards for the complete panel object
-    card = pn.Row(data_card, loc_card)
-
-    return card
+    return pn.Column(
+        pn.widgets.Checkbox.from_param(self.param.advanced),
+        pn.FlexBox(data_card, loc_card, align_items="flex-start"),
+    )

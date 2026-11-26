@@ -14,7 +14,7 @@ from climakitae.explore.threshold_tools import (
 )
 from climakitae.util.unit_conversions import convert_units
 
-from climakitaegui.core.data_interface import ClimateDataSelection
+from climakitaegui.core.data_interface import ClimateDataSelection, Select
 from climakitaegui.explore.threshold_tools import plot_exceedance_count
 
 # Remove param's parameter descriptions from docstring because
@@ -161,7 +161,7 @@ def _threshold_result_view(
     return pn.Tabs(*activity_views)
 
 
-class ThresholdParameters(ClimateDataSelection):
+class ThresholdParameters(Select):
     """An object that holds the data options for the thresholds panel.
 
     Attributes
@@ -210,6 +210,8 @@ class ThresholdParameters(ClimateDataSelection):
     )
 
     def __init__(self, *args, **params):
+        """Initialize time-based threshold controls and their source data."""
+        params["approach"] = "Time"
         super().__init__(*args, **params)
 
         # Selectors defaults
@@ -489,10 +491,12 @@ def thresholds_visualize(self, option: int = 1) -> pn.Column:
                 pn.widgets.Select.from_param(
                     self.param.area_subset, name="Subset the data by...", width=225
                 ),
-                self.param.latitude,
-                self.param.longitude,
-                pn.widgets.MultiSelect.from_param(
-                    self.param.cached_area, name="Location selection", width=225
+                pn.widgets.MultiChoice.from_param(
+                    self.param.cached_area,
+                    name="Location selection",
+                    options=list(self.param.cached_area.objects),
+                    placeholder="Type a location name",
+                    width=225,
                 ),
                 width=250,
             ),
