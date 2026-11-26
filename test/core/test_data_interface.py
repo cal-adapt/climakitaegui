@@ -2,13 +2,17 @@
 Test cases for the climakitaegui.core.data_interface module.
 """
 
+import json
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import cartopy.crs as ccrs
 import geopandas as gpd
 import matplotlib.pyplot as plt
+import panel as pn
 import param
 import pytest
+from IPython.core.interactiveshell import InteractiveShell
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 from shapely.geometry import Point, Polygon
@@ -222,6 +226,23 @@ class TestClimateDataSelectionViews:
             stations_gdf=mock_data_params._stations_gdf,
             boundaries=mock_data_params._geographies,
         )
+
+
+class TestNotebookDisplay:
+    """Test the communication channel used by the GUI notebook."""
+
+    def test_notebook_renders_widget_channel(self, monkeypatch):
+        """Render a control through the widget channel supported by VS Code."""
+        InteractiveShell.instance()
+        notebook_path = Path(__file__).parents[2] / "climakitaegui.ipynb"
+        notebook = json.loads(notebook_path.read_text())
+        startup = next(
+            cell for cell in notebook["cells"] if cell["cell_type"] == "code"
+        )
+        monkeypatch.setattr(pn.config, "comms", pn.config.comms)
+        exec("".join(startup["source"]), {})
+        bundle = pn.widgets.Button(name="Check notebook connection")._repr_mimebundle_()
+        assert "application/vnd.jupyter.widget-view+json" in bundle[0]
 
 
 class TestSelect:
