@@ -175,6 +175,33 @@ class TestSelectionWidgets:
         query = selection._activity_sessions["WRF"].selection
         assert query["processes"]["clip"] == ["Alameda"]
 
+    @pytest.mark.parametrize(
+        "resolution, grid_label, bounds",
+        [
+            ("9 km", "d02", (-138.42117, 22.26711, -94.93689, 57.58068)),
+            ("45 km", "d01", (-156.82317, 9.47563, -84.18701, 67.32867)),
+            ("3 km", "d03", (-127.95593, 29.97894, -111.23247, 44.89990)),
+        ],
+    )
+    def test_resolution_widget_keeps_map_geometry_label_and_query_consistent(
+        self, selection, resolution, grid_label, bounds
+    ):
+        """Match the displayed domain and annotation to the selected data grid."""
+        panel = selection.show()
+        grid = next(
+            widget
+            for widget in panel.select(pn.widgets.RadioBoxGroup)
+            if "9 km" in widget.options
+        )
+        grid.value = resolution
+        figure = panel.select(pn.pane.Matplotlib)[0].object
+        axes = figure.axes[0]
+        assert [text.get_text() for text in axes.texts] == [resolution]
+        domain = list(axes.collections[0]._feature.geometries())[0]
+        assert domain.bounds == pytest.approx(bounds, abs=0.00001)
+        query = selection._activity_sessions["WRF"].selection
+        assert query["grid_label"] == grid_label
+
 
 class _FakeDataCatalog:
     """Provide empty station data and a boundary accessor placeholder."""
