@@ -105,6 +105,34 @@ class TestSelectionWidgets:
             if hasattr(widget, "options")
         )
 
+    def test_advanced_switch_updates_visible_controls_and_query(self, selection):
+        """Show time controls only in advanced mode and restore warming on exit."""
+        panel = selection.show()
+        advanced = panel.select(pn.widgets.Checkbox)[0]
+        advanced.value = True
+        approach = next(
+            widget
+            for widget in panel.select(pn.widgets.RadioBoxGroup)
+            if "Time" in widget.options
+        )
+        approach.value = "Time"
+        historical = next(
+            widget
+            for widget in panel.select(pn.widgets.CheckBoxGroup)
+            if "Historical Climate" in widget.options
+        )
+        historical.value = ["Historical Climate"]
+        time_range = panel.select(pn.widgets.RangeSlider)[0]
+        time_range.value = (2001, 2002)
+        query = selection._activity_sessions["WRF"].selection
+        assert query["processes"]["time_slice"] == (2001, 2002)
+        assert "warming_level" not in query["processes"]
+        assert not panel.select(pn.widgets.IntSlider)
+        advanced.value = False
+        assert not panel.select(pn.widgets.RangeSlider)
+        query = selection._activity_sessions["WRF"].selection
+        assert query["processes"]["warming_level"]["warming_levels"] == [0.8]
+
 
 class _FakeDataCatalog:
     """Provide empty station data and a boundary accessor placeholder."""
