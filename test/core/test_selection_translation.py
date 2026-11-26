@@ -78,10 +78,23 @@ class TestSelectionWidgets:
                     return ["Alameda", "Contra Costa"]
                 return ["CA"]
 
+        class Boundaries:
+            """Provide small county shapes without accessing remote data."""
+
+            def get_counties(self, county):
+                """Return geometry for the selected test county."""
+                regions = {
+                    "Alameda": box(-123, 37, -122, 38),
+                    "Contra Costa": box(-122, 37, -121, 38),
+                }
+                return gpd.GeoDataFrame(geometry=[regions[county]], crs="EPSG:4326")
+
+        catalog = _FakeDataCatalog()
+        catalog.boundaries = Boundaries()
         return Select(
             session_factory=_FakeSelectionSession,
             option_factory=Options(),
-            data_catalog=_FakeDataCatalog(),
+            data_catalog=catalog,
             variable_descriptions=[_variable_description("t2", "Dynamical")],
         )
 
@@ -132,6 +145,35 @@ class TestSelectionWidgets:
         assert not panel.select(pn.widgets.RangeSlider)
         query = selection._activity_sessions["WRF"].selection
         assert query["processes"]["warming_level"]["warming_levels"] == [0.8]
+
+    def test_location_widget_updates_options_and_keeps_multiple_counties(
+        self, selection
+    ):
+        """Choose, clear, and replace named counties through the searchable widget."""
+        panel = selection.show()
+        subset = next(
+            widget
+            for widget in panel.select(pn.widgets.Select)
+            if widget.name == "Subset the data by..."
+        )
+        location = panel.select(pn.widgets.MultiChoice)[0]
+        assert location.options == []
+        assert "lat/lon" not in subset.options
+        subset.value = "CA counties"
+        assert set(location.options) == {"Alameda", "Contra Costa"}
+        location.value = ["Contra Costa"]
+        query = selection._activity_sessions["WRF"].selection
+        assert query["processes"]["clip"] == ["Contra Costa"]
+        location.value = ["Alameda", "Contra Costa"]
+        query = selection._activity_sessions["WRF"].selection
+        assert query["processes"]["clip"] == ["Alameda", "Contra Costa"]
+        location.value = []
+        assert selection.cached_area == []
+        with pytest.raises(ValueError, match="Select at least one spatial boundary"):
+            selection.retrieve()
+        location.value = ["Alameda"]
+        query = selection._activity_sessions["WRF"].selection
+        assert query["processes"]["clip"] == ["Alameda"]
 
 
 class _FakeDataCatalog:

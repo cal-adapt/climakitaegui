@@ -509,7 +509,9 @@ def _map_view(
                 edgecolor="b",
                 facecolor="None",
             )
-        case selections.area_subset if selections.area_subset != "none":
+        case selections.area_subset if (
+            selections.area_subset != "none" and not subarea_gpd.geometry.is_empty.all()
+        ):
             subarea_gpd.to_crs(crs_proj4).plot(ax=ax, color="deepskyblue", zorder=2)
             mpl_pane.param.trigger("object")
 
@@ -629,6 +631,7 @@ class ClimateDataSelection(param.Parameterized):
         self.variable_ids_by_activity: dict[str, str] = {}
         self._source_options_by_activity: dict[str, list[str]] = {}
         self._refreshing = False
+        self._boundary_category = None
         self.param.watch(
             self._selection_changed,
             [
@@ -935,6 +938,8 @@ class ClimateDataSelection(param.Parameterized):
         self.param.area_subset.objects = categories
         if self.area_subset not in categories:
             self.area_subset = "none"
+        category_changed = self.area_subset != self._boundary_category
+        self._boundary_category = self.area_subset
         if self.area_subset in ("none", "lat/lon"):
             self.param.cached_area.objects = []
             self.cached_area = []
@@ -942,7 +947,7 @@ class ClimateDataSelection(param.Parameterized):
         options = self._option_factory.get_boundaries(self.area_subset)
         self.param.cached_area.objects = options
         valid = [area for area in previous_areas if area in options]
-        self.cached_area = valid or (options[:1] if options else [])
+        self.cached_area = (valid or options[:1]) if category_changed else valid
 
     def _update_station_options(self) -> None:
         """Filter station choices to the selected geographic area."""
