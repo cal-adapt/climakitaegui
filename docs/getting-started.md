@@ -35,7 +35,11 @@ The package includes `jupyter-bokeh` for this communication channel.
 After you update the kernel environment, restart the kernel and run the initialization cell again.
 
 Choose one downscaling method and set the query fields.
-Then retrieve the dataset:
+Then click **Retrieve data** below the form.
+The form shows the dataset or the error message.
+After a successful retrieval, use `selection.dataset` and `selection.data`.
+
+You can also retrieve the dataset in code:
 
 ```python
 dataset = selection.retrieve()

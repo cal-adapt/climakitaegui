@@ -36,8 +36,9 @@ class FakeSelection:
         self.submit_count = 0
         self.closed = False
 
-    def show(self):
-        """Return a Panel view of the selection."""
+    def show(self, retrieve_button=True):
+        """Return a Panel view and record whether a retrieval button was requested."""
+        self.retrieve_button = retrieve_button
         return pn.pane.Markdown("Selection")
 
     def submit(self):
@@ -76,6 +77,7 @@ def test_browser_app_submits_polls_and_closes_session(monkeypatch):
     )
 
     app = create_app(selection_factory=lambda: selection)
+    assert selection.retrieve_button is False
     submit_button = next(
         button
         for button in app.select(pn.widgets.Button)

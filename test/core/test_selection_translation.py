@@ -175,6 +175,38 @@ class TestSelectionWidgets:
         query = selection._activity_sessions["WRF"].selection
         assert query["processes"]["clip"] == ["Alameda"]
 
+    def test_retrieve_button_stores_and_displays_dataset(self, selection):
+        """Retrieve from the form and expose the Dataset and selected variable."""
+        panel = selection.show()
+        button = next(
+            widget
+            for widget in panel.select(pn.widgets.Button)
+            if widget.name == "Retrieve data"
+        )
+        button.clicks += 1
+        assert list(selection.dataset.data_vars) == ["t2"]
+        assert selection.data.name == "t2"
+        assert not button.disabled
+        output = panel.select(pn.pane.HTML)[-1].object
+        assert "xarray" in output and "t2" in output
+
+    def test_retrieve_button_reports_errors(self, selection):
+        """Show a retrieval error in the form instead of raising it."""
+        panel = selection.show()
+        button = next(
+            widget
+            for widget in panel.select(pn.widgets.Button)
+            if widget.name == "Retrieve data"
+        )
+        with patch.object(
+            selection, "retrieve", side_effect=ValueError("Select a location")
+        ):
+            button.clicks += 1
+        status = [pane.object for pane in panel.select(pn.pane.Markdown)]
+        assert "Retrieval failed: Select a location" in status
+        assert selection.dataset is None
+        assert not button.disabled
+
     @pytest.mark.parametrize(
         "resolution, grid_label, bounds",
         [

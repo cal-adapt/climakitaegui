@@ -27,7 +27,7 @@ def create_app(
 ) -> pn.Column:
     """Build one browser app and ClimateData selection for the current session."""
     selection = selection_factory()
-    selection_view = selection.show()
+    selection_view = selection.show(retrieve_button=False)
     submit_button = pn.widgets.Button(
         name="Retrieve data",
         button_type="primary",

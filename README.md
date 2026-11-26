@@ -2,6 +2,7 @@
 
 `climakitaegui` provides selection and plotting tools for `climakitae`.
 Use it in Jupyter notebooks with the `ClimateData` backend.
+Open [climakitaegui.ipynb](climakitaegui.ipynb) to start the GUI in a notebook.
 
 ## Install
 
@@ -24,12 +25,12 @@ selection.show()
 ```
 
 Choose one downscaling method and set the query fields.
-Then retrieve the dataset and select its configured variable:
+Then click **Retrieve data** below the form.
+The form shows the dataset and stores it in `selection.dataset`.
+`selection.data` holds the selected variable:
 
 ```python
-dataset = selection.retrieve()
-variable_id = next(iter(selection.variable_ids_by_activity.values()))
-data = dataset[variable_id]
+data = selection.data
 
 ck.load(data)
 ckg.view(data)

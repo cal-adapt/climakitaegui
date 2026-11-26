@@ -1,4 +1,5 @@
 import csv
+import warnings
 from importlib.resources import files
 from typing import Any, Callable, Mapping
 
@@ -1435,9 +1436,86 @@ class Select(ClimateDataSelection):
         if self.approach == "Time":
             self.advanced = True
 
-    def show(self) -> pn.Column:
-        """Return the shared reactive notebook and browser selection form."""
-        return _display_select(self)
+    dataset: Any = None
+    data: Any = None
+
+    def retrieve_selected_data(self) -> Any:
+        """Retrieve the selection and store the Dataset and selected variable.
+
+        Returns
+        -------
+        xarray.Dataset
+            The retrieved Dataset. ``self.data`` holds the selected variable.
+        """
+        dataset = self.retrieve()
+        variable_id = next(iter(self.variable_ids_by_activity.values()))
+        self.dataset = dataset
+        self.data = dataset[variable_id]
+        return dataset
+
+    def show(self, retrieve_button: bool = True) -> pn.Column:
+        """Return the shared reactive notebook and browser selection form.
+
+        Parameters
+        ----------
+        retrieve_button : bool, optional
+            Add a synchronous notebook retrieval button. Defaults to True.
+
+        Returns
+        -------
+        pn.Column
+        """
+        form = _display_select(self)
+        if retrieve_button:
+            form.extend(_retrieve_controls(self))
+        return form
+
+
+def _retrieve_controls(selection: Select) -> list[pn.viewable.Viewable]:
+    """Build a notebook retrieval button with status and Dataset output.
+
+    Parameters
+    ----------
+    selection : Select
+        Selection that receives ``dataset`` and ``data`` after retrieval.
+
+    Returns
+    -------
+    list[pn.viewable.Viewable]
+        The button, status text, and output area.
+    """
+    button = pn.widgets.Button(name="Retrieve data", button_type="primary")
+    status = pn.pane.Markdown("")
+    output = pn.Column()
+
+    def run_retrieval(_: Any) -> None:
+        """Retrieve data synchronously and display the Dataset or the error."""
+        button.disabled = True
+        status.object = "Retrieving data. This can take several minutes."
+        output.objects = []
+        try:
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                dataset = selection.retrieve_selected_data()
+        except Exception as error:
+            status.object = f"Retrieval failed: {error}"
+            return
+        finally:
+            button.disabled = False
+        messages = list(dict.fromkeys(str(item.message).strip() for item in caught))
+        status.object = (
+            "Retrieval complete. Use `selection.dataset` and `selection.data`."
+        )
+        if messages:
+            status.object += "\n\n**Warnings:**\n\n" + "\n".join(
+                f"- {message}" for message in messages
+            )
+        output.objects = [
+            pn.pane.HTML(dataset._repr_html_(), sizing_mode="stretch_width")
+        ]
+
+    button.on_click(run_retrieval)
+    return [button, status, output]
 
 
 def _selections_param_to_panel(self) -> dict:
