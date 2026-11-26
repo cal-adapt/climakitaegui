@@ -1619,7 +1619,7 @@ def _display_select(self: Select) -> pn.Column:
                 widgets["ssp_selection"],
                 width=300,
             ),
-            pn.Column(self.scenario_view, widgets["data_warning"], width=300),
+            pn.Column(self.scenario_view, width=300),
         ),
     )
 

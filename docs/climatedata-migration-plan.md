@@ -415,7 +415,7 @@ Do not use the final displayed array size as a proxy for computation cost.
 | TMY CDF plotting | Removed. Pre-computed climate profiles are a later feature; profile computation belongs to a separate tool. |
 
 Qualification must enumerate every actual retrieval branch before implementation.
-Include station data and every existing spatial and temporal selection format where supported by the established GUI.
+Qualify programmatic station and coordinate queries separately from the visible GUI.
 Follow dependencies through inherited analysis classes as well as imports.
 An apparently independent legacy helper fails this policy if it reaches legacy retrieval at runtime.
 
@@ -424,6 +424,29 @@ Scientific acceptance means agreement with the qualified `ClimateData` behavior,
 Do not treat changed units, model membership, dimensions, or temporal coverage as incidental plotting differences.
 
 ## Notebook and browser integration
+
+### Notebook feedback decision: November 26, 2026
+
+The default selection view uses warming levels and starts at 0.8 degrees C.
+An **Advanced options** switch exposes the time-based approach and its controls.
+Closing advanced options returns the selection to the warming-level approach.
+
+Neither view offers stations, coordinate boxes, or warming-window controls.
+Programmatic station and coordinate queries remain available through `ClimateDataSelection`.
+The warming-window parameter remains available programmatically.
+Location entry searches known boundary names and supports one or multiple counties.
+Clearing the location selection must not silently select a different county.
+
+The notebook uses `pn.extension(comms="ipywidgets")`.
+The package includes `jupyter-bokeh` so VS Code can send control changes to the kernel.
+The earlier HTML output displayed controls without the required widget communication channel.
+
+Local validation passed 94 offline tests.
+Browser checks confirmed that county search, multiple counties, grid changes, and advanced controls reach Python.
+The selector module measured 85% coverage.
+The updated JupyterHub notebook still requires live validation.
+
+### Shared integration requirements
 
 Build shared Panel views rather than separate notebook and browser implementations.
 Add a documented standalone entry point for local use and existing hosted Panel servers.
